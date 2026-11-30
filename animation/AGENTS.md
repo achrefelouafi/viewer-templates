@@ -225,7 +225,8 @@ rules are in [listing's AGENTS.md](../listing/AGENTS.md#sign-in-with-pascal). In
   canvas can be read), switches the look under it and rubs it away with brush strokes
   (`PaintWipe`). `FrameRecorder` paints the same strokes over its last Noir frame in a video.
 - **Pencil is Sketchbook on paper**: the same Noir look in its paper palette (`PAPER` in
-  `NoirLook.tsx`, picked by `lookPalette()` in `paint.ts`; the backdrop is a cream sheet), the
+  `NoirLook.tsx`, picked by `lookPalette()` in `paint.ts`: lines only, the faces at opacity 0, on a
+  cream backdrop), the
   wireframe drawn loosely (points wobbled the same for every line through them, runs overshooting
   their ends, long outlines drawn twice, rooms and wall faces hatched), its outlines kept faint once a piece
   fills in and its hatching kept dark to the end (a segment's fade time pushed out of reach).

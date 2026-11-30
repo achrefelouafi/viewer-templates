@@ -17,8 +17,8 @@ import { notWarmup, type WarmItem, Warmup } from './warmup'
  * pale ghosts for the furniture. No ground: the site's ground and Pascal's backdrop are left out, and
  * the building stands on a radial gradient behind the see-through canvas (`noirBackdropCss`).
  *
- * Pencil draws the same look in the paper palette (`PAPER`): white card walls and furniture with
- * graphite edges, on a cream sheet, like an architect's white massing model.
+ * Pencil draws the same look in the paper palette (`PAPER`): only graphite lines on a cream sheet,
+ * no faces at all, like a drawing.
  * Furniture, doors, windows and floors come into their own colours as their floor develops
  * (`ink.ts`): colour copies of the viewer's own materials draw there while the wireframe steps aside.
  *
@@ -69,22 +69,22 @@ const NOIR: Palette = {
   glassOpacity: 0.1,
 }
 
-/** Pencil's paper: white card walls and furniture with graphite edges, on a cream sheet. */
+/** Pencil's paper: only graphite lines on a cream sheet. The faces draw nothing (opacity 0). */
 const PAPER: Palette = {
   bg: '#f3eee3',
   ground: '#ebe4d6',
   glow: '#ffffff',
   wall: '#ffffff',
-  wallOpacity: 0.55,
+  wallOpacity: 0,
   edge: '#26262c',
   wallEdgeOpacity: 0.72,
   item: '#fbfaf6',
-  itemOpacity: 0.5,
+  itemOpacity: 0,
   itemEdgeOpacity: 0.55,
   floor: '#ffffff',
-  floorOpacity: 0.6,
+  floorOpacity: 0,
   glass: '#cbd8de',
-  glassOpacity: 0.35,
+  glassOpacity: 0,
 }
 
 const PALETTES: Record<LookPalette, Palette> = { noir: NOIR, paper: PAPER }

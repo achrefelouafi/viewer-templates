@@ -1357,13 +1357,13 @@ const sketchbook: AnimationTemplate = {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 14. Pencil: Sketchbook's twin on paper. The Noir look in its paper palette: white card walls and
-//     furniture with graphite edges on a cream sheet, like an architect's white massing model. The
-//     house is sketched piece by piece in the build order, loosely, as a hand draws: lines run a
-//     little past the corners and wander off true, the longer outlines are gone over a second time,
-//     and each floor's rooms and each wall's faces are hatched across. A piece fills in as white
-//     card once it is drawn; its outlines stay on it, faint, and its hatching stays dark to the end. Once the whole house is drawn, brush strokes paint the
-//     rendered view over the drawing (`outro: 'paint'`).
+// 14. Pencil: Sketchbook's twin on paper. The Noir look in its paper palette: graphite lines on a
+//     cream sheet and no faces at all, a drawing rather than a model. The house is sketched piece by
+//     piece in the build order, loosely, as a hand draws: lines run a little past the corners and
+//     wander off true, the longer outlines are gone over a second time, and each floor's rooms and
+//     each wall's faces are hatched across. Once a piece is drawn its own wireframe edges come in
+//     under the pencil; its outlines stay on, faint, and its hatching to the end. Once the whole
+//     house is drawn, brush strokes paint the rendered view over the drawing (`outro: 'paint'`).
 
 /** A wobble the same for every line through a point: from -1 to 1, per axis. */
 function wobble(x: number, y: number, z: number, salt: number, out: THREE.Vector3): THREE.Vector3 {
@@ -1376,12 +1376,12 @@ function wobble(x: number, y: number, z: number, salt: number, out: THREE.Vector
 
 /** Pencil's outlines, and its hatching (a light shade that stays to the end). */
 const OUTLINE_OPACITY = 0.9
-const HATCH_OPACITY = 0.05
+const HATCH_OPACITY = 0.3
 
 const pencil: AnimationTemplate = {
   id: 'pencil',
   name: 'Pencil',
-  tagline: 'Sketched loosely in pencil on paper, filled in as a white card model, then painted.',
+  tagline: 'Sketched loosely in pencil on paper, lines only, then painted into the rendered view.',
   accent: '#8a8f98',
   look: 'noir',
   outro: 'paint',
@@ -1589,7 +1589,7 @@ const pencil: AnimationTemplate = {
           u = done
         }
       }
-      // Drawn: it fills in as white card, and its pencil stays on it, faint; the hatching stays dark.
+      // Drawn: its own wireframe edges come in under the pencil, which stays on, faint; the hatching stays.
       const fill = Math.max(from + span * 0.85, u - 0.1)
       tracks.set(e.id, { start: fill, duration: e.phase === 'openings' || e.phase === 'items' ? 0.45 : 0.55, motion: { kind: 'rise', inOut: true } })
       kept.forEach((keep, k) => {
