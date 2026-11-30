@@ -9,6 +9,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import * as THREE from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import type { PaperColor } from '../settings/blueprint'
 import { notWarmup, type WarmItem } from './warmup'
 
 /**
@@ -155,14 +156,39 @@ function levelGeometries(nodes: PlanNodes, level: PlanNode): Geometry[] {
 
 export type PlanBounds = { minX: number; minY: number; maxX: number; maxY: number }
 
-const PAPER = '#f3efe4'
-const INK = '#23262b'
+/** The paper's colours: the classic white sheet, or a blue blueprint with white linework. */
+const INKS = {
+  white: { paper: '#f3efe4', ink: '#23262b', grid: '#9aa4b2', gridOpacity: 0.35, back: '#d9d3c4' },
+  blue: { paper: '#1d4f91', ink: '#ffffff', grid: '#ffffff', gridOpacity: 0.16, back: '#163e72' },
+} satisfies Record<PaperColor, { paper: string; ink: string; grid: string; gridOpacity: number; back: string }>
+
+/**
+ * On the blue paper the plan's own colours (Pascal's 2D view prints in slate on white) turn to
+ * white: solid walls and dark fills white, white cut-outs paper blue, other fills a faint white
+ * wash, every line and label white. Inside the SVG, so it reaches the printed image.
+ */
+const BLUE_PLAN_STYLE = `
+.plan :where([stroke]:not([stroke="none"]):not([stroke="transparent"])) { stroke: #ffffff !important }
+.plan :where([fill]:not([fill="none"]):not([fill="transparent"])) { fill: rgb(255 255 255 / 0.1) !important }
+.plan :is([fill="#374151" i], [fill="#1f2937" i], [fill="#111827" i], [fill="#171717" i], [fill="#334155" i], [fill="#23262b" i], [fill="#000000" i], [fill="#000" i], [fill="black" i]) { fill: #ffffff !important }
+.plan :is([fill="#ffffff" i], [fill="#fff" i], [fill="white" i], [fill="#f8fafc" i]) { fill: ${INKS.blue.paper} !important }
+.plan text { fill: #ffffff !important }
+.plan text[stroke]:not([stroke="none"]) { stroke: ${INKS.blue.paper} !important }
+`
+
+let paperColor: PaperColor = 'white'
+
+/** The colour the next sheets are printed in (the viewer's saved or draft setting). */
+export function setPaperColor(color: PaperColor) {
+  paperColor = color
+}
 
 /**
  * The plan as an SVG document: the paper, a metre grid, every node's plan geometry, a frame and
  * the floor's name in the corner. `bounds` are plan-local metres (the level's x and z).
  */
-function planSvg(geometries: Geometry[], bounds: PlanBounds, px: number, title: string): string {
+function planSvg(geometries: Geometry[], bounds: PlanBounds, px: number, title: string, color: PaperColor): string {
+  const { paper, ink, grid: gridInk, gridOpacity } = INKS[color]
   const width = bounds.maxX - bounds.minX
   const height = bounds.maxY - bounds.minY
   const host = document.createElement('div')
@@ -179,24 +205,27 @@ function planSvg(geometries: Geometry[], bounds: PlanBounds, px: number, title: 
       width={px}
       xmlns="http://www.w3.org/2000/svg"
     >
-      <rect fill={PAPER} height={height} width={width} x={bounds.minX} y={bounds.minY} />
-      <g stroke="#9aa4b2" strokeOpacity={0.35} strokeWidth={0.012}>{grid}</g>
-      {geometries.map((geometry, index) => (
-        <g key={index}>
-          <FloorplanGeometryRenderer geometry={geometry} pointerEventsOverride="none" renderMode="pdf" screenUnitsPerPixel={width / px} />
-        </g>
-      ))}
+      {color === 'blue' && <style>{BLUE_PLAN_STYLE}</style>}
+      <rect fill={paper} height={height} width={width} x={bounds.minX} y={bounds.minY} />
+      <g stroke={gridInk} strokeOpacity={gridOpacity} strokeWidth={0.012}>{grid}</g>
+      <g className="plan">
+        {geometries.map((geometry, index) => (
+          <g key={index}>
+            <FloorplanGeometryRenderer geometry={geometry} pointerEventsOverride="none" renderMode="pdf" screenUnitsPerPixel={width / px} />
+          </g>
+        ))}
+      </g>
       <rect
         fill="none"
         height={height - inset * 2}
-        stroke={INK}
+        stroke={ink}
         strokeWidth={0.035}
         width={width - inset * 2}
         x={bounds.minX + inset}
         y={bounds.minY + inset}
       />
       <text
-        fill={INK}
+        fill={ink}
         fontFamily="Barlow, Helvetica, Arial, sans-serif"
         fontSize={label}
         fontWeight={600}
@@ -225,16 +254,16 @@ const sheets = new Map<string, Sheet>()
 
 function sheetKey(plan: PaperPlan): string {
   const b = plan.bounds
-  return [plan.levelId, plan.title, b.minX, b.minY, b.maxX, b.maxY].map((v) => (typeof v === 'number' ? v.toFixed(3) : v)).join('|')
+  return [paperColor, plan.levelId, plan.title, b.minX, b.minY, b.maxX, b.maxY].map((v) => (typeof v === 'number' ? v.toFixed(3) : v)).join('|')
 }
 
 function sheetFor(plan: PaperPlan, nodes: Record<string, unknown>): Sheet {
   const key = sheetKey(plan)
   const known = sheets.get(key)
   if (known) return known
-  const texture = planTexture(planNodes(nodes), plan.levelId, plan.bounds, plan.title)
+  const texture = planTexture(planNodes(nodes), plan.levelId, plan.bounds, plan.title, paperColor)
   const front = new MeshStandardNodeMaterial({ map: texture, roughness: 0.92, metalness: 0, transparent: true })
-  const back = new MeshStandardNodeMaterial({ color: '#d9d3c4', roughness: 0.95, metalness: 0, transparent: true })
+  const back = new MeshStandardNodeMaterial({ color: INKS[paperColor].back, roughness: 0.95, metalness: 0, transparent: true })
   for (const material of [front, back]) {
     material.userData.__tourNoir = true
     material.maskNode = notWarmup()
@@ -257,7 +286,7 @@ export function preparePaper(plan: PaperPlan, nodes: Record<string, unknown>): W
 }
 
 /** The floor's plan on a canvas texture; the paper shows blank until the image has loaded. */
-function planTexture(nodes: PlanNodes, levelId: string, bounds: PlanBounds, title: string): THREE.CanvasTexture {
+function planTexture(nodes: PlanNodes, levelId: string, bounds: PlanBounds, title: string, color: PaperColor): THREE.CanvasTexture {
   const width = bounds.maxX - bounds.minX
   const height = bounds.maxY - bounds.minY
   const long = 2048
@@ -266,7 +295,7 @@ function planTexture(nodes: PlanNodes, levelId: string, bounds: PlanBounds, titl
   canvas.width = px
   canvas.height = Math.max(2, Math.round((px * height) / width))
   const context = canvas.getContext('2d')!
-  context.fillStyle = PAPER
+  context.fillStyle = INKS[color].paper
   context.fillRect(0, 0, canvas.width, canvas.height)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
@@ -275,7 +304,7 @@ function planTexture(nodes: PlanNodes, levelId: string, bounds: PlanBounds, titl
   if (!level) return texture
   let svg = ''
   try {
-    svg = planSvg(levelGeometries(nodes, level), bounds, px, title)
+    svg = planSvg(levelGeometries(nodes, level), bounds, px, title, color)
   } catch (error) {
     console.warn('[animation] could not draw the floor plan', error)
   }

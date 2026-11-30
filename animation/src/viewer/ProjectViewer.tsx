@@ -29,16 +29,21 @@ import {
   type ViewerStageMode,
   WalkthroughHud,
 } from '@pascal-app/viewer/ui'
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Object3D } from 'three'
-import { viewerFlagsFromLocation } from '../config'
+import { PASCAL_BASE_URL, viewerFlagsFromLocation } from '../config'
 import type { SceneResponse } from '../pascal'
+import { SettingsPanel, useViewerSettings } from '../pascal-react'
 import { AnimationCaption } from '../animation/AnimationCaption'
 import { LookCurtain } from '../animation/LookCurtain'
 import { useRendering } from '../animation/render'
 import { BuildAnimator, useNoirActive } from '../animation/BuildAnimator'
+import { setPaperColor } from '../animation/paper'
+import { useAnimationStore } from '../animation/store'
 import { HudShell } from '../hud/HudShell'
 import { pluginInstallStateOf, publishedSceneSetup } from '../runtime/plugins'
+import { DEFAULT_SETTINGS, paperColorOf, parseAnimationSettings } from '../settings/blueprint'
+import { BlueprintSettings } from '../settings/BlueprintSettings'
 import { ErrorBoundary, SceneCrashFallback } from './ErrorBoundary'
 
 /**
@@ -105,8 +110,10 @@ function GlbReadySignal({ onReady }: { onReady: () => void }) {
   return null
 }
 
-export function ProjectViewer({ scene, glbUrl, runtimeRevision }: {
+export function ProjectViewer({ scene, glbUrl, runtimeRevision, token }: {
   scene: SceneResponse
+  /** The credential the scene was read with: a configure one saves viewer settings. */
+  token?: string
   /** Blob URL of the downloaded bake, or null to rebuild the graph live. */
   glbUrl: string | null
   /** Bumped when a plugin arrives after the loading deadline: rebuild what it draws. */
@@ -158,6 +165,27 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision }: {
     () => Object.values(floorplanScene.nodes).some((node) => node.type === 'level'),
     [floorplanScene],
   )
+  // Viewer settings: the saved Blueprint paper colour, or a manager's live draft in Customize mode.
+  const settings = useViewerSettings({
+    settings: scene.settings,
+    token,
+    baseUrl: PASCAL_BASE_URL,
+    projectId: project.id,
+    parse: parseAnimationSettings,
+    defaults: DEFAULT_SETTINGS,
+  })
+  const paperColor = paperColorOf(settings.value)
+  // Set while rendering, so the precompiler and the animator below print the paper in it.
+  setPaperColor(paperColor)
+  // A sheet is printed when a Blueprint run starts: a change replays a run under way, so a manager
+  // sees the new paper at once.
+  const firstPaperColor = useRef(paperColor)
+  useEffect(() => {
+    if (paperColor === firstPaperColor.current) return
+    firstPaperColor.current = paperColor
+    const animation = useAnimationStore.getState()
+    if (animation.template === 'blueprint' && animation.status !== 'idle') animation.replay()
+  }, [paperColor])
   const openingCamera = useMemo(() => {
     const parsed = parseOpeningCamera(flags.camera)
     return parsed === 'saved' ? savedSceneCamera(floorplanScene.nodes) : parsed
@@ -232,10 +260,13 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision }: {
   const showSceneLoader =
     loading || (!presentedScene && stageMode !== '2d' && (waitingFor3D || waitingForOpeningCamera))
   const hideHeader = flags.hideHeader
+  // Customize steps aside while loading, while rendering an MP4, or during walkthrough mode.
+  const showCustomize = !showSceneLoader && !rendering && !walkthroughMode
 
   return (
-    <main className="relative h-screen w-full" data-scene-ready={!showSceneLoader}
-      data-source={glbUrl ? 'baked' : 'live'} data-state={showSceneLoader ? 'loading' : 'ready'}>
+    <main className="relative h-screen w-full" data-blueprint-paper={paperColor}
+      data-scene-ready={!showSceneLoader} data-source={glbUrl ? 'baked' : 'live'}
+      data-state={showSceneLoader ? 'loading' : 'ready'}>
       {showSceneLoader && <SceneLoader className="bg-background" fullScreen />}
 
       {!loading && (
@@ -324,6 +355,15 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision }: {
             {/* Covers the stage while a template's look switches in or out. */}
             <LookCurtain />
           </ViewerStage>
+
+          {showCustomize && (
+            <SettingsPanel
+              description={`How visitors see ${projectName?.trim() || 'this project'} in this viewer.`}
+              settings={settings}
+            >
+              <BlueprintSettings settings={settings} />
+            </SettingsPanel>
+          )}
         </>
       )}
     </main>

@@ -32,6 +32,8 @@ read it before changing how projects are read.
 | `src/runtime/project-scene.ts` | Connects `useProjectScene` to `prepareSceneRuntime`. |
 | `src/runtime/trees-render.d.ts` | Type-only stand-in for the trees render entry (mapped in `tsconfig.json` `paths`). |
 | `src/pascal/` | The API client and Open from Pascal helpers, shared with `listing`. No React, no three.js. |
+| `src/pascal-react/` | `useViewerSettings`, `SettingsPanel` and its field blocks, byte-identical to `listing/src/pascal-react/` and `immersive/src/pascal-react/`. |
+| `src/settings/` | This template's viewer settings: `blueprint.ts` (schema, per-field fallback, helpers) and `BlueprintSettings.tsx` (Customize panel field block). |
 | `src/styles.css` | Tailwind, the viewer UI theme, Barlow and Geist Mono, and the `@source` scan of plugin sources. |
 | `public/` | The viewer's sounds (`audios/sfx/`) and control icons (`icons/`), served from this origin. |
 | `vite.config.ts` | The editor and Next boundary, singleton dedupe, self-hosted decoders and the production CSP. |
@@ -109,11 +111,25 @@ nodes are rebuilt. Kinds no registered plugin draws are counted and warned once 
 
 ## Viewer settings
 
-`src/pascal/` carries viewer settings like every template (Customize mode, `scope=configure`, the
-`configure=available` hint that gets a manager the pass on arrival, `enterCustomize`, `saveSettings`; see [listing's AGENTS.md](../listing/AGENTS.md#viewer-settings)), but this template
-uses none yet: it ignores the read's `settings` and has no `src/pascal-react/`. To add the opening
-view, copy `src/pascal-react/` from `listing` (and its `diff -r` line in CI) and follow
-[`showcase`](../showcase/AGENTS.md#viewer-settings), whose assembly this one shares.
+The model, how a manager enters Customize mode, the hook, and the panel are in
+[listing's AGENTS.md](../listing/AGENTS.md#viewer-settings). This template saves one setting, the
+colour of the paper plan the Blueprint animation unfolds on each floor:
+
+```json
+{ "v": 1, "blueprint": { "paper": "blue" } }
+```
+
+- `blueprint.paper` is `'white'` (the default: the cream sheet with slate ink; omitted when saved
+  back, so `{ "v": 1 }` and any missing or unknown value are white) or `'blue'` (a blueprint-blue
+  sheet with white grid, plan, frame and title). `paper.tsx` prints it: `setPaperColor` sets the
+  colour new sheets use, the sheet cache is keyed by it, and on blue a `<style>` inside the plan's
+  SVG turns Pascal's plan colours white. The 2D view is Pascal's own and never changes.
+- `settings.value` drives the paper while a manager edits a draft in Customize mode (a change
+  replays a Blueprint run under way); visitors never see the Customize panel and only receive what
+  was saved. `<main data-blueprint-paper>` says which colour is in use.
+- Customize hides while loading, while rendering an MP4 (`useRendering`), or during walkthrough
+  mode. Its collapsed pill sits top-right beside the Settings trigger and shifts left when
+  `Inspector` or `AnimationStudio` is open on the right edge (`src/styles.css`).
 
 ## Sign in with Pascal
 
