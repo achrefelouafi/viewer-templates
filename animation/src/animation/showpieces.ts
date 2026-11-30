@@ -2,11 +2,11 @@ import * as THREE from 'three'
 import { float, instancedBufferAttribute, mix, smoothstep, uniform, vec3 } from 'three/tsl'
 import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu'
 import type { BuildElement } from './elements'
-import type { BoardPlan, CodePlan, ScanPlan } from './templates'
+import type { BoardPlan, ScanPlan } from './templates'
 
 /**
- * The overlays of the Model kit, Code build and Scan templates: the kit's sheet, the code panel
- * and the scan's point cloud and beam. Like the other overlays: plain objects on the scene layer,
+ * The overlays of the Model kit and Scan templates: the kit's sheet, and the scan's point cloud
+ * and beam (Code build's conversation is HTML, `CodeChat.tsx`). Like the other overlays: plain objects on the scene layer,
  * single-sided node materials, never raycast, added to the scene root so the build's motion never
  * moves them, and drawn in the scene (not HTML) so a render to video shows them too.
  */
@@ -77,164 +77,6 @@ export class KitBoard {
     this.material.dispose()
     this.frame.dispose()
   }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Code build: an editor panel in the corner of the view, typing the build out
-
-/** How much of the view's height the panel takes. */
-const PANEL_HEIGHT = 0.46
-const PANEL_W = 560
-const PANEL_H = 360
-const VISIBLE_LINES = 15
-
-const SYNTAX = {
-  bg: 'rgba(15, 18, 26, 0.92)',
-  bar: 'rgba(255, 255, 255, 0.06)',
-  text: '#d6deeb',
-  dim: '#7f8ea3',
-  comment: '#637777',
-  fn: '#82aaff',
-  string: '#ecc48d',
-  number: '#f78c6c',
-  keyword: '#c792ea',
-  caret: '#ffcb6b',
-}
-
-export class CodePanel {
-  readonly group = new THREE.Group()
-  private readonly plan: CodePlan
-  private readonly canvas: HTMLCanvasElement
-  private readonly context: CanvasRenderingContext2D
-  private readonly texture: THREE.CanvasTexture
-  private readonly material: SpriteNodeMaterial
-  private readonly sprite: THREE.Sprite
-  private drawn = ''
-  private readonly scale = 2
-
-  constructor(plan: CodePlan) {
-    this.plan = plan
-    this.group.name = 'animation-code'
-    this.canvas = document.createElement('canvas')
-    this.canvas.width = PANEL_W * this.scale
-    this.canvas.height = PANEL_H * this.scale
-    this.context = this.canvas.getContext('2d')!
-    this.texture = new THREE.CanvasTexture(this.canvas)
-    this.texture.colorSpace = THREE.SRGBColorSpace
-    this.material = new SpriteNodeMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false })
-    this.sprite = quiet(new THREE.Sprite(this.material), 30)
-    // Anchored by its top-left corner.
-    this.sprite.center.set(0, 1)
-    this.group.add(this.sprite)
-  }
-
-  update(time: number, camera: THREE.Camera) {
-    const shown = clamp01((time - this.plan.start) / 0.4) * (1 - clamp01((time - this.plan.end) / 0.8))
-    this.sprite.visible = shown > 0.001
-    this.material.opacity = shown
-    if (!this.sprite.visible) return
-
-    // Top-left of the view, one unit in front of the camera.
-    const perspective = camera as THREE.PerspectiveCamera
-    const half = Math.tan(THREE.MathUtils.degToRad((perspective.fov ?? 50) / 2))
-    const aspect = perspective.aspect || 1
-    const height = 2 * half * PANEL_HEIGHT
-    const width = (height * PANEL_W) / PANEL_H
-    this.sprite.scale.set(width, height, 1)
-    this.sprite.position.set(-half * aspect + half * 0.06, half * 0.9, -1).applyMatrix4(camera.matrixWorld)
-    this.sprite.quaternion.copy(camera.quaternion)
-
-    // Which lines are written, and how far the one being typed has got.
-    const lines = this.plan.lines
-    let current = -1
-    for (let i = 0; i < lines.length; i++) if (lines[i]!.start <= time) current = i
-    const line = lines[current]
-    const typed = line ? Math.floor(line.text.length * clamp01((time - line.start) / Math.max(0.01, line.end - line.start))) : 0
-    const caretOn = Math.floor(time * 2.4) % 2 === 0
-    const key = `${current}:${typed}:${caretOn}`
-    if (key === this.drawn) return
-    this.drawn = key
-    this.draw(current, typed, caretOn)
-  }
-
-  private draw(current: number, typed: number, caretOn: boolean) {
-    const c = this.context
-    const s = this.scale
-    c.setTransform(s, 0, 0, s, 0, 0)
-    c.clearRect(0, 0, PANEL_W, PANEL_H)
-    c.beginPath()
-    c.roundRect(0.5, 0.5, PANEL_W - 1, PANEL_H - 1, 12)
-    c.fillStyle = SYNTAX.bg
-    c.fill()
-    // The title bar: three lights and the file's name.
-    c.save()
-    c.clip()
-    c.fillStyle = SYNTAX.bar
-    c.fillRect(0, 0, PANEL_W, 30)
-    c.restore()
-    for (const [i, color] of ['#ff5f57', '#febc2e', '#28c840'].entries()) {
-      c.beginPath()
-      c.arc(18 + i * 16, 15, 5, 0, Math.PI * 2)
-      c.fillStyle = color
-      c.fill()
-    }
-    c.font = '600 12px Inter, ui-sans-serif, system-ui, sans-serif'
-    c.fillStyle = SYNTAX.dim
-    c.textBaseline = 'middle'
-    c.fillText(this.plan.title, 74, 15.5)
-    const total = this.plan.lines.length
-    const progress = `${Math.min(total, current + (typed > 0 ? 1 : 0))} / ${total}`
-    c.textAlign = 'right'
-    c.fillText(progress, PANEL_W - 14, 15.5)
-    c.textAlign = 'left'
-
-    c.font = '12.5px "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-    const lineHeight = 21
-    const first = Math.max(0, current - VISIBLE_LINES + 1)
-    for (let i = first; i <= current; i++) {
-      const line = this.plan.lines[i]!
-      const y = 44 + (i - first) * lineHeight + lineHeight / 2
-      c.fillStyle = SYNTAX.dim
-      c.textAlign = 'right'
-      c.fillText(String(i + 1), 38, y)
-      c.textAlign = 'left'
-      const text = i === current ? line.text.slice(0, typed) : line.text
-      const end = paintCode(c, text, 50, y, i === current ? 1 : 0.72)
-      if (i === current && caretOn) {
-        c.fillStyle = SYNTAX.caret
-        c.fillRect(end + 1, y - 8, 7, 16)
-      }
-    }
-    this.texture.needsUpdate = true
-  }
-
-  dispose() {
-    this.group.removeFromParent()
-    this.texture.dispose()
-    this.material.dispose()
-  }
-}
-
-/** Draws one line of the build script with its syntax colours; returns where it ends. */
-function paintCode(c: CanvasRenderingContext2D, text: string, x: number, y: number, alpha: number): number {
-  c.globalAlpha = alpha
-  if (text.startsWith('//')) {
-    c.fillStyle = SYNTAX.comment
-    c.fillText(text, x, y)
-    const width = c.measureText(text).width
-    c.globalAlpha = 1
-    return x + width
-  }
-  const pattern = /("[^"]*"?)|(\b\d+(?:\.\d+)?\b)|(\b(?:const|await|new)\b)|([A-Za-z_]\w*(?=\())|(\s+|.)/g
-  let at = x
-  for (const match of text.matchAll(pattern)) {
-    const [token, string, number, keyword, fn] = match
-    c.fillStyle = string ? SYNTAX.string : number ? SYNTAX.number : keyword ? SYNTAX.keyword : fn ? SYNTAX.fn : SYNTAX.text
-    c.fillText(token, at, y)
-    at += c.measureText(token).width
-  }
-  c.globalAlpha = 1
-  return at
 }
 
 // ---------------------------------------------------------------------------------------------

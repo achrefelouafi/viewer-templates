@@ -35,6 +35,7 @@ import { PASCAL_BASE_URL, viewerFlagsFromLocation } from '../config'
 import type { SceneResponse } from '../pascal'
 import { SettingsPanel, useViewerSettings } from '../pascal-react'
 import { AnimationCaption } from '../animation/AnimationCaption'
+import { CodeChat, useCodeSplit } from '../animation/CodeChat'
 import { LookCurtain } from '../animation/LookCurtain'
 import { useRendering } from '../animation/render'
 import { BuildAnimator, useNoirActive } from '../animation/BuildAnimator'
@@ -277,16 +278,39 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision, token }: {
   const hideHeader = flags.hideHeader
   // Customize steps aside while loading, while rendering an MP4, or during walkthrough mode.
   const showCustomize = !showSceneLoader && !rendering && !walkthroughMode
+  // Code build splits the screen while it plays: its conversation on one side, the 3D view on the
+  // other, and the rest of the interface out of sight (still mounted, so it comes back as it was).
+  const codeSplit = useCodeSplit() && !showSceneLoader && !rendering
+  // When it opens or closes, the camera frames the build again for the stage's new size (never on
+  // the first render, which would move the opening view).
+  const lastCodeSplit = useRef(codeSplit)
+  useEffect(() => {
+    if (lastCodeSplit.current === codeSplit) return
+    lastCodeSplit.current = codeSplit
+    // Two frames: the stage has its new size, and the canvas and camera have followed it.
+    let second = 0
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        if (useAnimationStore.getState().cinematic) useAnimationStore.setState((s) => ({ framingId: s.framingId + 1 }))
+      })
+    })
+    return () => {
+      cancelAnimationFrame(first)
+      cancelAnimationFrame(second)
+    }
+  }, [codeSplit])
 
   return (
-    <main className="relative h-screen w-full" data-blueprint-paper={paperColor}
+    <main className="relative h-screen w-full" data-blueprint-paper={paperColor} data-code-split={codeSplit || undefined}
       data-scene-ready={!showSceneLoader} data-source={glbUrl ? 'baked' : 'live'}
       data-state={showSceneLoader ? 'loading' : 'ready'}>
       {showSceneLoader && <SceneLoader className="bg-background" fullScreen />}
 
       {!loading && (
         <>
+          {codeSplit && <CodeChat projectName={projectName ?? ''} />}
           {/* Custom Light & Airy HUD built over Pascal's stores and selection helpers. */}
+          <div style={{ display: codeSplit ? 'none' : 'contents' }}>
           <HudShell
             embed={flags.embed}
             glbActive={!!glbUrl}
@@ -303,17 +327,18 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision, token }: {
             stageMode={stageMode}
           />
           {stageMode !== '2d' && <AnimationCaption />}
+          </div>
 
           <ViewerStage
-            className="absolute inset-0"
+            className={codeSplit ? 'code-split-stage absolute' : 'absolute inset-0'}
             levelId={floorplanLevelId}
             mode={stageMode}
             modes={hasFloorplan ? undefined : THREE_D_ONLY_STAGE_MODES}
             onLevelChange={setFloorplanLevelId}
             onModeChange={handleStageModeChange}
             scene={floorplanScene}
-            showCompass={hasFloorplan}
-            showLevelSelector={hasFloorplan}
+            showCompass={hasFloorplan && !codeSplit}
+            showLevelSelector={hasFloorplan && !codeSplit}
             showSwitcher={false}
           >
             <ErrorBoundary fallback={<SceneCrashFallback projectName={projectName} />} key={sceneIdentity}>
@@ -371,7 +396,7 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision, token }: {
             <LookCurtain />
           </ViewerStage>
 
-          {showCustomize && (
+          {showCustomize && !codeSplit && (
             <SettingsPanel
               description={`How visitors see ${projectName?.trim() || 'this project'} in this viewer.`}
               settings={settings}

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { TemplateId } from './templates'
+import type { CodePlan, TemplateId } from './templates'
 
 /**
  * What the Animations tab asks for and what the animator reports back. The animator owns the
@@ -48,6 +48,8 @@ type AnimationState = {
   agents: number
   /** The one colour the whole crew shares, or null for a colour each (the default). */
   agentColor: string | null
+  /** Code build's script for the run on stage (its conversation shows it), or null. */
+  codePlan: CodePlan | null
 
   select: (template: TemplateId) => void
   play: () => void
@@ -85,6 +87,7 @@ export const useAnimationStore = create<AnimationState>((set, get) => ({
   appliedLook: 'default',
   agents: 5,
   agentColor: null,
+  codePlan: null,
 
   select: (template) => set({ template, status: 'playing', time: 0, seekTo: null, runId: get().runId + 1 }),
   play: () => {

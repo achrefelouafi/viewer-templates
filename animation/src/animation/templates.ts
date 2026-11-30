@@ -1102,9 +1102,10 @@ const kit: AnimationTemplate = {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 11. Code build: the house is written as code. A panel in the corner types the build script
-//     out line by line, floor by floor, from the project's own pieces (their names and sizes);
-//     as each line is done, its piece appears.
+// 11. Code build: the house is written as code. The screen splits: on one side a conversation
+//     (`CodeChat.tsx`) where the person asks for the house and the reply types the build script
+//     out line by line, floor by floor, from the project's own pieces (their names and sizes); on
+//     the other the 3D view, where each piece appears as its line is done.
 
 const CODE_CALL: Record<string, string> = {
   wall: 'wall', slab: 'slab', door: 'door', window: 'window', item: 'place', roof: 'roof',
@@ -1136,7 +1137,7 @@ function codeLine(e: BuildElement): string {
 const code: AnimationTemplate = {
   id: 'code',
   name: 'Code build',
-  tagline: 'The house is typed out as code, line by line, and each piece appears as its line runs.',
+  tagline: 'The screen splits: a conversation writes the house as code, and each piece appears as its line runs.',
   accent: '#82aaff',
   build(set) {
     const tracks = new Map<string, Track>()
@@ -1145,7 +1146,8 @@ const code: AnimationTemplate = {
     // About 40 s of typing at most, however big the house.
     const chars = pieces.reduce((sum, e) => sum + codeLine(e).length, 0)
     const perChar = Math.min(0.03, 40 / Math.max(1, chars + pieces.length * 6))
-    let t = 0.6
+    // After the request and the reply's first words.
+    let t = 2.4
     const say = (text: string, pause = 0.05) => {
       const start = t
       const end = t + Math.max(0.08, text.length * perChar)
@@ -1173,7 +1175,7 @@ const code: AnimationTemplate = {
       tracks,
       duration: last + 2,
       orbit: Math.PI * 0.4,
-      code: { title: 'build.ts', lines, start: 0.1, end: last + 1.1 },
+      code: { title: 'build.ts', lines, start: 0.2, end: last + 1.1 },
     }
   },
 }

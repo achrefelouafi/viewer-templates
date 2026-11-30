@@ -6,7 +6,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { CrewOverlay } from './crew'
-import { CodePanel, KitBoard, ScanCloud } from './showpieces'
+import { KitBoard, ScanCloud } from './showpieces'
 import { BlueprintLines, DustPool, GroundWaves, RoomFloors } from './effects'
 import { type BuildElement, type BuildSet, collectBuild } from './elements'
 import { clearFloorInk, floorInk, setFloorInk } from './ink'
@@ -50,9 +50,8 @@ type Run = {
   waves: GroundWaves | null
   /** The Agents template's cursors and the boxes they draw. */
   crew: CrewOverlay | null
-  /** Model kit's sheet, Code build's panel, Scan's point cloud. */
+  /** Model kit's sheet, Scan's point cloud. */
   board: KitBoard | null
-  code: CodePanel | null
   scan: ScanCloud | null
   /** The Noir look's paper plans, one per floor. */
   papers: PaperSheet[]
@@ -136,12 +135,11 @@ function restore(run: Run) {
   run.waves?.dispose()
   run.crew?.dispose()
   run.board?.dispose()
-  run.code?.dispose()
   run.scan?.dispose()
   for (const floors of run.floors.values()) floors.dispose()
   for (const paper of run.papers) paper.dispose()
   if (run.timeline.noir) clearFloorInk()
-  useAnimationStore.setState({ caption: null })
+  useAnimationStore.setState({ caption: null, codePlan: null })
   // Let the batching systems re-sew from a clean slate: the same hand-back and re-hold Pascal
   // runs around a thumbnail capture. Originals the batches still draw go back under them.
   emitter.emit('thumbnail:before-capture', undefined as never)
@@ -186,8 +184,6 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   if (crew) scene.add(crew.group)
   const board = timeline.board ? new KitBoard(timeline.board) : null
   if (board) scene.add(board.group)
-  const code = timeline.code ? new CodePanel(timeline.code) : null
-  if (code) scene.add(code.group)
   // Sampled from the pieces at rest, before any of them moves.
   const scan = timeline.scan ? new ScanCloud(set.elements, timeline.scan) : null
   if (scan) scene.add(scan.group)
@@ -234,7 +230,7 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   }
 
   return {
-    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, board, code, scan, papers, floors,
+    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, board, scan, papers, floors,
     cameraKey: -1, caption: null,
     time: 0, clock: 0, cameraTaken: false,
   }
@@ -388,7 +384,8 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     runRef.current = run
     liveRunId = runId
     const store = useAnimationStore.getState()
-    useAnimationStore.setState({ duration: run.timeline.duration, pieceCount: run.elements.length })
+    // Code build's conversation reads its script from the store.
+    useAnimationStore.setState({ duration: run.timeline.duration, pieceCount: run.elements.length, codePlan: run.timeline.code ?? null })
     if (store.seekTo !== null) run.time = store.seekTo
     applyPoses(run, run.time)
     handBackBatches(run)
@@ -566,7 +563,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
 
   // Priority 0 runs before Pascal's render (priority 1), so every frame draws the pose it set.
   const lastFrameRef = useRef(0)
-  useFrame((frame) => {
+  useFrame(() => {
     const run = runRef.current
     const now = performance.now()
     // Wall-clock time, so a frame limiter or a slow GPU slows the picture, never the timeline. A
@@ -611,7 +608,6 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     run.waves?.update(run.time)
     run.crew?.update(run.time)
     run.board?.update(run.time)
-    run.code?.update(run.time, frame.camera)
     run.scan?.update(run.time)
 
     if (state.status === 'playing' && state.cinematic && !run.cameraTaken && controls) {
