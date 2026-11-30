@@ -206,7 +206,7 @@ export function NavigatorRail({ projectName, ownerName, source, embed, collapsed
                         className={`h-2 ${barWidth} shrink-0 rounded-full transition-colors ${
                           isSelected
                             ? 'bg-[var(--glass-accent)]'
-                            : 'bg-[rgb(15_23_42/0.16)] group-hover:bg-[rgb(15_23_42/0.30)]'
+                            : 'bg-[var(--glass-ink)]/20 group-hover:bg-[var(--glass-ink)]/35'
                         }`}
                       />
                       <span className="min-w-0 flex-1 truncate">{label}</span>

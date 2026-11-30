@@ -94,7 +94,7 @@ function SwitchRow({ icon: Icon, label, detail, checked, onCheckedChange, disabl
       <Switch
         aria-label={label}
         checked={checked}
-        className="data-[state=checked]:bg-[var(--glass-accent)] data-[state=unchecked]:bg-[rgb(15_23_42/0.16)]"
+        className="data-[state=checked]:bg-[var(--glass-accent)] data-[state=unchecked]:bg-[var(--glass-ink)]/20"
         disabled={disabled}
         onCheckedChange={onCheckedChange}
       />

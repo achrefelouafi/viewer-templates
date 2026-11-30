@@ -133,17 +133,13 @@ function TemplateGlyph({ id, accent }: { id: TemplateId; accent: string }) {
   }
 }
 
-function glyphInk(accent: string) {
-  return `color-mix(in oklab, ${accent} 76%, #0f172a)`
-}
-
 function TemplateCard({ template, active, onPick }: { template: AnimationTemplate; active: boolean; onPick: () => void }) {
-  const ink = glyphInk(template.accent)
+  // Theme tokens only, so the picked card reads in both light and dark.
   const activeStyle: CSSProperties | undefined = active
     ? {
-        background: 'color-mix(in oklab, var(--glass-accent) 7%, #ffffff)',
-        borderColor: 'var(--glass-accent-border)',
-        boxShadow: '0 1px 3px rgb(38 73 196 / 0.12)',
+        background: 'var(--glass-raised)',
+        borderColor: 'color-mix(in oklab, var(--glass-ink) 45%, transparent)',
+        boxShadow: 'var(--glass-shadow-sm)',
       }
     : undefined
   return (
@@ -163,9 +159,9 @@ function TemplateCard({ template, active, onPick }: { template: AnimationTemplat
       <span
         className="flex h-8 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors"
         style={{
-          color: ink,
-          background: `color-mix(in oklab, ${template.accent} ${active ? 18 : 11}%, #f5f7fb)`,
-          borderColor: `color-mix(in oklab, ${template.accent} ${active ? 32 : 18}%, rgb(15 23 42 / 0.08))`,
+          color: 'var(--glass-ink)',
+          background: active ? 'var(--glass-bg-hover)' : 'var(--glass-bg-subtle)',
+          borderColor: active ? 'var(--glass-border-strong)' : 'var(--glass-border)',
         }}
       >
         <TemplateGlyph accent="currentColor" id={template.id} />
@@ -190,7 +186,7 @@ function IconButton({ label, onClick, children, disabled, primary = false }: {
 }) {
   const sizeClass = primary ? 'size-9' : 'size-8'
   const toneClass = primary
-    ? 'bg-[var(--glass-ink)] text-white shadow-sm hover:bg-[#252932]'
+    ? 'bg-[var(--glass-ink)] text-[var(--glass-on-ink)] shadow-sm hover:opacity-85'
     : 'text-[var(--glass-ink)]/80 hover:bg-[var(--glass-bg-hover)] hover:text-[var(--glass-ink)]'
   return (
     <button
@@ -255,7 +251,7 @@ export function AnimationsPanel({ ready }: {
           <div className="flex items-center gap-2">
             <span
               aria-hidden
-              className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-[var(--glass-accent-soft)] text-[var(--glass-accent)]"
+              className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-[var(--glass-bg-subtle)] text-[var(--glass-ink)]"
             >
               <Sparkles className="size-3.5" />
             </span>
@@ -299,7 +295,7 @@ export function AnimationsPanel({ ready }: {
               max={zoomMax}
               min={zoomMin}
               onChange={(event) => store.setZoom(Number(event.target.value) / 100)}
-              style={{ ['--anim-accent' as string]: active.accent, ['--anim-progress' as string]: share(zoomValue, zoomMin, zoomMax) }}
+              style={{ ['--anim-accent' as string]: 'var(--glass-ink)', ['--anim-progress' as string]: share(zoomValue, zoomMin, zoomMax) }}
               type="range"
               value={zoomValue}
             />
@@ -315,7 +311,7 @@ export function AnimationsPanel({ ready }: {
               max={tiltRange[1]}
               min={tiltRange[0]}
               onChange={(event) => store.setTilt(Number(event.target.value))}
-              style={{ ['--anim-accent' as string]: active.accent, ['--anim-progress' as string]: share(tiltValue, tiltRange[0], tiltRange[1]) }}
+              style={{ ['--anim-accent' as string]: 'var(--glass-ink)', ['--anim-progress' as string]: share(tiltValue, tiltRange[0], tiltRange[1]) }}
               type="range"
               value={tiltValue}
             />
@@ -344,7 +340,7 @@ export function AnimationsPanel({ ready }: {
             max={1000}
             min={0}
             onChange={(event) => store.seek((Number(event.target.value) / 1000) * (duration || 1))}
-            style={{ ['--anim-accent' as string]: active.accent, ['--anim-progress' as string]: `${progress * 100}%` }}
+            style={{ ['--anim-accent' as string]: 'var(--glass-ink)', ['--anim-progress' as string]: `${progress * 100}%` }}
             type="range"
             value={Math.round(progress * 1000)}
           />

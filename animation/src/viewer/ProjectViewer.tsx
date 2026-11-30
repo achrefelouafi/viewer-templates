@@ -227,6 +227,11 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision, token }: {
     viewer.setHoveredId(null)
     viewer.setShowScans(true)
     viewer.setShowGuides(true)
+    // The house always shows as built: floors stacked, walls up. Pascal saves both in
+    // `localStorage` (shared by every viewer on this origin) and this template has no control
+    // for either, so an exploded or cutaway choice from another viewer would otherwise stick.
+    viewer.setLevelMode('stacked')
+    viewer.setWallMode('up')
     return () => useViewer.getState().setProjectId(null)
   }, [project.id, projectName])
 
