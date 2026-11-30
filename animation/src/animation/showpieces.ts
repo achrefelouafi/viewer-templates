@@ -2,11 +2,10 @@ import * as THREE from 'three'
 import { float, instancedBufferAttribute, mix, smoothstep, texture as textureNode, uniform, uv, vec3 } from 'three/tsl'
 import { MeshBasicNodeMaterial, RenderTarget, SpriteNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import type { BuildElement } from './elements'
-import type { BoardPlan, ScanPlan } from './templates'
+import type { ScanPlan } from './templates'
 
 /**
- * The overlays of the Model kit and Scan templates: the kit's sheet, and the scan's point cloud
- * and beam (Code build's conversation is HTML, `CodeChat.tsx`). Like the other overlays: plain objects on the scene layer,
+ * The overlay of the Scan template: the scan's point cloud and beam (Code build's conversation is HTML, `CodeChat.tsx`). Like the other overlays: plain objects on the scene layer,
  * single-sided node materials, never raycast, added to the scene root so the build's motion never
  * moves them, and drawn in the scene (not HTML) so a render to video shows them too.
  */
@@ -19,64 +18,6 @@ function quiet<T extends THREE.Object3D>(object: T, order: number): T {
   object.frustumCulled = false
   object.renderOrder = order
   return object
-}
-
-// ---------------------------------------------------------------------------------------------
-// Model kit: the sheet the parts lie on
-
-export class KitBoard {
-  readonly group = new THREE.Group()
-  private readonly material: MeshBasicNodeMaterial
-  private readonly frame: MeshBasicNodeMaterial
-  private readonly geometries: THREE.BufferGeometry[] = []
-  private readonly plan: BoardPlan
-
-  constructor(plan: BoardPlan) {
-    this.plan = plan
-    this.group.name = 'animation-kit-board'
-    const width = plan.maxX - plan.minX
-    const depth = plan.maxZ - plan.minZ
-    const sheet = new THREE.PlaneGeometry(width, depth)
-    sheet.rotateX(-Math.PI / 2)
-    // The sprue frame: a border round the sheet, and a rail between each row of parts.
-    const rails: THREE.BufferGeometry[] = []
-    const bar = (x: number, z: number, w: number, d: number) => {
-      const g = new THREE.PlaneGeometry(w, d)
-      g.rotateX(-Math.PI / 2)
-      g.translate(x, 0.004, z)
-      rails.push(g)
-    }
-    const t = Math.max(0.05, Math.min(width, depth) * 0.012)
-    const cx = (plan.minX + plan.maxX) / 2
-    const cz = (plan.minZ + plan.maxZ) / 2
-    bar(cx, plan.minZ + t / 2, width, t)
-    bar(cx, plan.maxZ - t / 2, width, t)
-    bar(plan.minX + t / 2, cz, t, depth)
-    bar(plan.maxX - t / 2, cz, t, depth)
-    for (const z of plan.rails) bar(cx, z, width - t * 2, t * 0.6)
-    sheet.translate(cx, 0, cz)
-    this.geometries.push(sheet, ...rails)
-    this.material = new MeshBasicNodeMaterial({ color: '#eef2f7', transparent: true, opacity: 0.92, depthWrite: false })
-    this.frame = new MeshBasicNodeMaterial({ color: '#94a3b8', transparent: true, opacity: 0.9, depthWrite: false })
-    const sheetMesh = quiet(new THREE.Mesh(sheet, this.material), 1)
-    this.group.add(sheetMesh)
-    for (const rail of rails) this.group.add(quiet(new THREE.Mesh(rail, this.frame), 2))
-    this.group.position.y = plan.y
-  }
-
-  update(time: number) {
-    const shown = 1 - clamp01((time - this.plan.fadeStart) / Math.max(0.01, this.plan.fadeEnd - this.plan.fadeStart))
-    this.group.visible = shown > 0.001
-    this.material.opacity = 0.92 * shown
-    this.frame.opacity = 0.9 * shown
-  }
-
-  dispose() {
-    this.group.removeFromParent()
-    for (const geometry of this.geometries) geometry.dispose()
-    this.material.dispose()
-    this.frame.dispose()
-  }
 }
 
 // ---------------------------------------------------------------------------------------------

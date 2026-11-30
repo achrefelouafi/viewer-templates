@@ -40,10 +40,10 @@ export type Motion =
     echo: number
   }
   /**
-   * Lifts off a model kit's sheet, where it lay `from` (a world offset from its place) turned by
-   * `lay` at `scale`, and flies along an arc `arc` metres high, turning upright, into its place.
+   * Lifts off the ground beside the plot, where it lay `from` (a world offset from its place) turned by
+   * `lay`, and flies along an arc `arc` metres high, turning upright, into its place.
    */
-  | { kind: 'kit'; from: THREE.Vector3; lay: THREE.Quaternion; scale: number; arc: number }
+  | { kind: 'kit'; from: THREE.Vector3; lay: THREE.Quaternion; arc: number }
   /** Whirls in a funnel (`level` 0 bottom to 1 top) until its turn, then spirals down into place. */
   | { kind: 'vortex'; funnel: Funnel; level: number; phase: number; axis: THREE.Vector3 }
   /**
@@ -98,18 +98,6 @@ export type CrewBox = {
   /** The outline fades from `fade` and is gone at `gone`. */
   fade: number
   gone: number
-}
-
-/** The Model kit's sheet on the ground: its extent, the rails between its rows, and when it goes. */
-export type BoardPlan = {
-  minX: number
-  maxX: number
-  minZ: number
-  maxZ: number
-  y: number
-  rails: number[]
-  fadeStart: number
-  fadeEnd: number
 }
 
 /** Code build's script: each line and when it is typed, the file's name, and when the panel shows. */
@@ -193,7 +181,6 @@ export type Timeline = {
   cameraKeys?: CameraKey[]
   noir?: NoirPlan
   crew?: CrewPlan
-  board?: BoardPlan
   code?: CodePlan
   scan?: ScanPlan
   sketch?: SketchPlan
@@ -1029,9 +1016,9 @@ const agents: AnimationTemplate = {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 10. Model kit: the house comes as a kit. Every part lies flat on a sheet beside the plot, in
+// 10. Model kit: the house comes as a kit. Every part lies flat on the ground beside the plot, in
 //     rows by kind (slabs, walls, stairs, doors and windows, furniture, ceilings, roof); one by
-//     one, in the build order, each lifts off the sheet, turns upright and flies to its place.
+//     one, in the build order, each lifts off, turns upright and flies to its place.
 //     A door or window stays set in its wall, as it would on a real sprue.
 
 const KIT_ORDER: readonly BuildPhase[] = ['ground', 'frame', 'walls', 'stairs', 'items', 'ceilings', 'exterior', 'roof', 'openings']
@@ -1039,7 +1026,7 @@ const KIT_ORDER: readonly BuildPhase[] = ['ground', 'frame', 'walls', 'stairs', 
 const kit: AnimationTemplate = {
   id: 'kit',
   name: 'Model kit',
-  tagline: 'Every part lies flat on a kit sheet, then lifts off and flies into place.',
+  tagline: 'Every part lies flat beside the plot, then lifts off and flies into place.',
   accent: '#f97316',
   build(set) {
     const tracks = new Map<string, Track>()
@@ -1063,12 +1050,15 @@ const kit: AnimationTemplate = {
       }
       return { e, lay, w, d, thick }
     })
-    // At a scale that makes the kit about the size of the plot.
+    // At full size, in rows about as wide as the parts would lie in a square.
     let area = 0
-    for (const p of laid) area += p.w * p.d
-    const scale = THREE.MathUtils.clamp(Math.sqrt((set.size.x * set.size.z * 0.55) / Math.max(0.01, area)), 0.12, 0.7)
+    let widest = 0
+    for (const p of laid) {
+      area += p.w * p.d
+      widest = Math.max(widest, p.w)
+    }
     const pad = Math.max(0.08, set.radius * 0.012)
-    const sheetWidth = Math.max(set.size.x, 6)
+    const sheetWidth = Math.max(set.size.x, 6, widest + pad * 2, Math.sqrt(area * 1.4))
     const minX = set.center.x - sheetWidth / 2
     const startZ = set.box.max.z + 1.5 + set.radius * 0.15
     const y = set.groundY + 0.02
@@ -1079,29 +1069,25 @@ const kit: AnimationTemplate = {
     let z = startZ + pad
     let rowDepth = 0
     let phase: BuildPhase | null = null
-    const rails: number[] = []
     let maxX = minX + sheetWidth
     for (const p of laid) {
-      const w = p.w * scale
-      const d = p.d * scale
+      const w = p.w
+      const d = p.d
       const newKind = phase !== null && p.e.phase !== phase
       if (newKind || (x + w > minX + sheetWidth - pad && x > minX + pad)) {
         z += rowDepth + pad
-        if (newKind) {
-          rails.push(z)
-          z += pad
-        }
+        if (newKind) z += pad
         x = minX + pad
         rowDepth = 0
       }
       phase = p.e.phase
-      const slot = new THREE.Vector3(x + w / 2, y + (p.thick * scale) / 2, z + d / 2)
+      const slot = new THREE.Vector3(x + w / 2, y + p.thick / 2, z + d / 2)
       maxX = Math.max(maxX, x + w + pad)
       x += w + pad
       rowDepth = Math.max(rowDepth, d)
       const from = slot.sub(p.e.center)
       const arc = 1.2 + set.size.y * 0.35 + p.e.seed * 0.8
-      tracks.set(p.e.id, { start: 0, duration: 1, motion: { kind: 'kit', from, lay: p.lay, scale, arc }, showBefore: true, dust: 0.25 })
+      tracks.set(p.e.id, { start: 0, duration: 1, motion: { kind: 'kit', from, lay: p.lay, arc }, showBefore: true })
     }
     const maxZ = z + rowDepth + pad
 
@@ -1122,7 +1108,6 @@ const kit: AnimationTemplate = {
       tracks,
       duration: end + 1.2,
       orbit: Math.PI * 0.2,
-      board: { minX, maxX, minZ: startZ, maxZ, y, rails, fadeStart: end - 0.4, fadeEnd: end + 0.6 },
       cameraKeys: [
         { time: 0, box: whole.clone().expandByScalar(set.radius * 0.05), polar: Math.PI * 0.3 },
         { time: end - 0.6, box: set.box.clone().expandByScalar(set.radius * 0.25), polar: Math.PI * 0.32 },

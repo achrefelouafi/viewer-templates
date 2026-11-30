@@ -7,7 +7,7 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { CrewOverlay } from './crew'
-import { KitBoard, ScanCloud } from './showpieces'
+import { ScanCloud } from './showpieces'
 import { SnapshotTaker } from './paint'
 import { SketchOverlay } from './sketch'
 import { BlueprintLines, DustPool, GroundWaves, RoomFloors } from './effects'
@@ -53,8 +53,7 @@ type Run = {
   waves: GroundWaves | null
   /** The Agents template's cursors and the boxes they draw. */
   crew: CrewOverlay | null
-  /** Model kit's sheet, Scan's point cloud. */
-  board: KitBoard | null
+  /** Scan's point cloud. */
   scan: ScanCloud | null
   /** Night draft's wireframe, drawn line by line. */
   sketch: SketchOverlay | null
@@ -139,7 +138,6 @@ function restore(run: Run) {
   run.lines?.dispose()
   run.waves?.dispose()
   run.crew?.dispose()
-  run.board?.dispose()
   run.scan?.dispose()
   run.sketch?.dispose()
   for (const floors of run.floors.values()) floors.dispose()
@@ -188,8 +186,6 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   if (waves) scene.add(waves.group)
   const crew = timeline.crew ? new CrewOverlay(timeline.crew) : null
   if (crew) scene.add(crew.group)
-  const board = timeline.board ? new KitBoard(timeline.board) : null
-  if (board) scene.add(board.group)
   // Sampled from the pieces at rest, before any of them moves.
   const scan = timeline.scan ? new ScanCloud(set.elements, timeline.scan, renderer) : null
   if (scan) scene.add(scan.group)
@@ -238,7 +234,7 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   }
 
   return {
-    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, board, scan, sketch, papers, floors,
+    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, scan, sketch, papers, floors,
     cameraKey: -1, caption: null,
     time: 0, clock: 0, cameraTaken: false,
   }
@@ -400,7 +396,6 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     handBackBatches(run)
     applyNoir(run, run.time)
     run.crew?.update(run.time)
-    run.board?.update(run.time)
     run.scan?.update(run.time)
     run.sketch?.update(run.time)
     if (store.cinematic && controls) {
@@ -617,7 +612,6 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     run.lines?.update(run.time)
     run.waves?.update(run.time)
     run.crew?.update(run.time)
-    run.board?.update(run.time)
     run.scan?.update(run.time)
     run.sketch?.update(run.time)
 

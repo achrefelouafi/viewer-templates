@@ -213,13 +213,12 @@ export function poseAt(element: BuildElement, track: Track | undefined, time: nu
       break
     }
     case 'kit': {
-      // Lifts off the sheet, arcs over and turns upright, growing to full size as it lands.
+      // Lifts off the ground, arcs over and turns upright as it lands.
       pose.pivot.copy(element.center)
       const e = easeInOutCubic(u)
       pose.offset.copy(motion.from).multiplyScalar(1 - e)
       pose.offset.y += Math.sin(e * Math.PI) * motion.arc
       pose.rotation.copy(motion.lay).slerp(_upright, easeInOutCubic(clamp01(u * 1.15)))
-      pose.scale.setScalar(motion.scale + (1 - motion.scale) * easeInOutCubic(clamp01((u - 0.15) / 0.75)))
       break
     }
     case 'vortex': {
