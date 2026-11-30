@@ -227,7 +227,8 @@ rules are in [listing's AGENTS.md](../listing/AGENTS.md#sign-in-with-pascal). In
 - **Pencil is Sketchbook on paper**: the same Noir look in its paper palette (`PAPER` in
   `NoirLook.tsx`, picked by `lookPalette()` in `paint.ts`; the backdrop is a cream sheet), the
   wireframe drawn loosely (points wobbled the same for every line through them, runs overshooting
-  their ends, long outlines drawn twice, rooms hatched), its graphite kept faint once a piece fills in.
+  their ends, long outlines drawn twice, rooms and wall faces hatched), its outlines kept faint once a piece
+  fills in and its hatching kept dark to the end (a segment's fade time pushed out of reach).
 - **Heavy animations are prepared ahead** (`Precompiler.tsx`, mounted by `BuildAnimator`): a moment
   after the project appears, in slices of a few milliseconds a frame, it draws Blueprint's floor
   plans into textures and works out the wireframe's edges. Noir's shaders depend on its lights, so

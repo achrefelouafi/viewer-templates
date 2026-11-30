@@ -152,6 +152,8 @@ export type SketchPlan = {
   through: number
   /** Share of its opacity a line keeps once its piece has filled in (0, gone, by default). */
   rest?: number
+  /** Per point: its own opacity, the plan's `opacity` for every line when left out. */
+  alphas?: Float32Array
   start: number
   /** Every line gone by then. */
   inkEnd: number
@@ -1359,8 +1361,8 @@ const sketchbook: AnimationTemplate = {
 //     furniture with graphite edges on a cream sheet, like an architect's white massing model. The
 //     house is sketched piece by piece in the build order, loosely, as a hand draws: lines run a
 //     little past the corners and wander off true, the longer outlines are gone over a second time,
-//     and each floor's rooms are hatched across. A piece fills in as white card once it is drawn,
-//     and its pencil stays on it, faint. Once the whole house is drawn, brush strokes paint the
+//     and each floor's rooms and each wall's faces are hatched across. A piece fills in as white
+//     card once it is drawn; its outlines stay on it, faint, and its hatching stays dark to the end. Once the whole house is drawn, brush strokes paint the
 //     rendered view over the drawing (`outro: 'paint'`).
 
 /** A wobble the same for every line through a point: from -1 to 1, per axis. */
@@ -1371,6 +1373,10 @@ function wobble(x: number, y: number, z: number, salt: number, out: THREE.Vector
   }
   return out.set(h(1), h(2), h(3))
 }
+
+/** Pencil's outlines, and its hatching (a light shade that stays to the end). */
+const OUTLINE_OPACITY = 0.9
+const HATCH_OPACITY = 0.05
 
 const pencil: AnimationTemplate = {
   id: 'pencil',
@@ -1384,6 +1390,7 @@ const pencil: AnimationTemplate = {
     const vertices: number[] = []
     const origins: number[] = []
     const times: number[] = []
+    const alphas: number[] = []
     const order = handOrder(set)
     const jitter = THREE.MathUtils.clamp(set.radius * 0.004, 0.01, 0.04)
     const overshoot = THREE.MathUtils.clamp(set.radius * 0.012, 0.05, 0.22)
@@ -1445,15 +1452,105 @@ const pencil: AnimationTemplate = {
       return strokes
     }
 
-    // Each piece's strokes: its wireframe loosely, the long outlines again, and a floor's hatching.
+    /**
+     * A wall's two faces, hatched across at 45° like its floor, just off each face, and kept clear of
+     * the doors and windows set in it. The wall's own frame comes from its shape: the long way along
+     * its footprint (so a wall at an angle is hatched along itself), its thickness across.
+     */
+    const openingsIn = new Map<string, THREE.Box3[]>()
+    for (const e of set.elements) {
+      if (!e.parentId) continue
+      const list = openingsIn.get(e.parentId) ?? []
+      list.push(e.box.clone().expandByScalar(0.04))
+      openingsIn.set(e.parentId, list)
+    }
+    const _p = new THREE.Vector3()
+    const wallHatch = (e: BuildElement): number[][] => {
+      const points: THREE.Vector3[] = []
+      e.object.updateWorldMatrix(true, true)
+      e.object.traverse((child) => {
+        const mesh = child as THREE.Mesh
+        const position = mesh.isMesh ? mesh.geometry?.getAttribute('position') : null
+        if (!position) return
+        const stride = Math.max(1, Math.floor(position.count / 400))
+        for (let i = 0; i < position.count; i += stride) points.push(new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld))
+      })
+      if (points.length < 4) return []
+      // The long way along the footprint: the main axis of its points on the ground.
+      let mx = 0
+      let mz = 0
+      for (const q of points) {
+        mx += q.x
+        mz += q.z
+      }
+      mx /= points.length
+      mz /= points.length
+      let xx = 0
+      let xz = 0
+      let zz = 0
+      for (const q of points) {
+        xx += (q.x - mx) ** 2
+        xz += (q.x - mx) * (q.z - mz)
+        zz += (q.z - mz) ** 2
+      }
+      const angle = 0.5 * Math.atan2(2 * xz, xx - zz)
+      const ax = Math.cos(angle)
+      const az = Math.sin(angle)
+      let a0 = Infinity
+      let a1 = -Infinity
+      let c0 = Infinity
+      let c1 = -Infinity
+      let y0 = Infinity
+      let y1 = -Infinity
+      for (const q of points) {
+        const along = (q.x - mx) * ax + (q.z - mz) * az
+        const across = -(q.x - mx) * az + (q.z - mz) * ax
+        a0 = Math.min(a0, along)
+        a1 = Math.max(a1, along)
+        c0 = Math.min(c0, across)
+        c1 = Math.max(c1, across)
+        y0 = Math.min(y0, q.y)
+        y1 = Math.max(y1, q.y)
+      }
+      if (a1 - a0 < 0.3 || y1 - y0 < 0.3) return []
+      const holes = openingsIn.get(e.id) ?? []
+      const gap = THREE.MathUtils.clamp(set.radius * 0.045, 0.22, 0.7)
+      const step = gap / 4
+      const strokes: number[][] = []
+      for (const across of [c0 - 0.006, c1 + 0.006]) {
+        const at = (along: number, y: number) =>
+          _p.set(mx + ax * along - az * across, y, mz + az * along + ax * across)
+        let n = 0
+        // Along along + y = k, kept off the openings.
+        for (let k = a0 + y0 + gap * 0.5; k < a1 + y1 && n < 80; k += gap, n++) {
+          const from = Math.max(a0, k - y1)
+          const to = Math.min(a1, k - y0)
+          let stroke: number[] = []
+          for (let along = from; along <= to + 1e-6; along += step) {
+            const q = at(along, k - along)
+            if (!holes.some((box) => box.containsPoint(q))) stroke.push(q.x, q.y, q.z)
+            else if (stroke.length) {
+              if (stroke.length >= 6) strokes.push(stroke)
+              stroke = []
+            }
+          }
+          if (stroke.length >= 6) strokes.push(n % 2 ? stroke : reverseRun(stroke))
+        }
+      }
+      return strokes
+    }
+
+    // Each piece's strokes: its wireframe loosely, the long outlines again, then its hatching (a
+    // floor's rooms, a wall's faces), which stays on to the end.
     const strokesOf = order.map((e) => {
       const runs = pieceWire(e)
-      const strokes = runs.map((run) => loose(run, 1))
-      for (const run of runs) if (runLength(run) > 1.2) strokes.push(loose(run, 2))
-      if (e.phase === 'ground') strokes.push(...hatch(e.storey, e.box.max.y + 0.012))
+      const strokes = runs.map((run) => ({ points: loose(run, 1), keep: false }))
+      for (const run of runs) if (runLength(run) > 1.2) strokes.push({ points: loose(run, 2), keep: false })
+      const hatching = e.phase === 'ground' ? hatch(e.storey, e.box.max.y + 0.012) : e.phase === 'walls' ? wallHatch(e) : []
+      for (const points of hatching) strokes.push({ points, keep: true })
       return strokes
     })
-    const lengths = strokesOf.map((strokes) => strokes.reduce((sum, s) => sum + runLength(s), 0))
+    const lengths = strokesOf.map((strokes) => strokes.reduce((sum, s) => sum + runLength(s.points), 0))
     const weights = lengths.map((l) => Math.sqrt(l) + 0.6)
     const total = weights.reduce((sum, w) => sum + w, 0)
     const drawing = THREE.MathUtils.clamp(order.length * 0.6, 7, 32)
@@ -1471,7 +1568,8 @@ const pencil: AnimationTemplate = {
       const gap = 0.1 * Math.max(0.02, lengths[index]!) / Math.max(1, strokes.length)
       const share = span / Math.max(1e-3, lengths[index]! + gap * strokes.length)
       let u = from
-      for (const stroke of strokes) {
+      const kept: boolean[] = []
+      for (const { points: stroke, keep } of strokes) {
         u += gap * share
         for (let i = 3; i < stroke.length && budget > 0; i += 3, budget--) {
           const ax = stroke[i - 3]!
@@ -1484,13 +1582,20 @@ const pencil: AnimationTemplate = {
           vertices.push(ax, ay, az, bx, by, bz)
           origins.push(ax, ay, az, ax, ay, az)
           times.push(u, done, 0, u, done, 0)
+          // The hatching is a light shade; the outlines are the pencil's full grey.
+          const alpha = keep ? HATCH_OPACITY : OUTLINE_OPACITY
+          alphas.push(alpha, alpha)
+          kept.push(keep)
           u = done
         }
       }
-      // Drawn: it fills in as white card, and its pencil stays on it, faint.
+      // Drawn: it fills in as white card, and its pencil stays on it, faint; the hatching stays dark.
       const fill = Math.max(from + span * 0.85, u - 0.1)
       tracks.set(e.id, { start: fill, duration: e.phase === 'openings' || e.phase === 'items' ? 0.45 : 0.55, motion: { kind: 'rise', inOut: true } })
-      for (let i = segmentsFrom + 2; i < times.length; i += 3) times[i] = fill + 0.4
+      kept.forEach((keep, k) => {
+        const at = segmentsFrom + k * 6
+        times[at + 2] = times[at + 5] = keep ? 1e6 : fill + 0.4
+      })
       end = Math.max(end, fill + 0.6, u)
     })
 
@@ -1505,7 +1610,8 @@ const pencil: AnimationTemplate = {
         origins: new Float32Array(origins),
         times: new Float32Array(times),
         // Soft graphite: darkest as it is laid down, then a lighter grey that stays.
-        fresh: '#141418', ink: '#4a4a52', opacity: 0.9, through: 0.12, rest: 0.45,
+        fresh: '#141418', ink: '#4a4a52', opacity: OUTLINE_OPACITY, through: 0.12, rest: 0.45,
+        alphas: new Float32Array(alphas),
         start,
         inkEnd: end + 2,
       },

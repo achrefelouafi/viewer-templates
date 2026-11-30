@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { length, mix, mrt, output, positionLocal, screenSize, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
 import { LineBasicNodeMaterial, MeshStandardNodeMaterial, type Node, type NodeBuilder, type NodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { colourMaterial, notColoured } from './ink'
-import { type LookPalette, lookPalette, noirBackdropCss } from './paint'
+import { type LookPalette, noirBackdropCss, useLookPalette } from './paint'
 import { notWarmup, type WarmItem, Warmup } from './warmup'
 
 /**
@@ -860,9 +860,11 @@ export function NoirLook({ source }: { source: ViewerSource }) {
 
   const kit = useRef<Kit | null>(null)
   kit.current ??= kitForPage()
-  // In the palette the template draws it in (the page's kit is shared: set every time it mounts).
-  const palette = useRef(lookPalette())
-  kit.current.paint(PALETTES[palette.current])
+  // In the palette the template draws it in. Going from one Noir template to another keeps the
+  // look mounted (no curtain), so the palette follows the template and is swapped in place: the
+  // page's kit, Pascal's scene theme and the backdrop behind the canvas.
+  const palette = useLookPalette()
+  const appearance = useRef(noirAppearance(palette))
   const warmup = useRef<Warmup | null>(null)
   const stash = useRef({
     meshes: new Map<THREE.Mesh, MeshStash>(),
@@ -879,7 +881,6 @@ export function NoirLook({ source }: { source: ViewerSource }) {
   // The Noir theme and Pascal's ink edges, set on the store directly so nothing is written to the
   // visitor's saved preferences; the viewer's own look comes back on unmount.
   useLayoutEffect(() => {
-    const appearance = noirAppearance(palette.current)
     const before = useViewer.getState()
     const saved = {
       edges: before.edges, shadows: before.shadows, textures: before.textures, showGrid: before.showGrid,
@@ -888,15 +889,14 @@ export function NoirLook({ source }: { source: ViewerSource }) {
     // As the Home Assistant viewer: no grid (the viewer also turns its daylight off). The canvas is
     // see-through, so the radial backdrop behind it shows instead of Pascal's endless ground.
     const apply = () => useViewer.setState({
-      edges: 'soft', shadows: true, textures: true, showGrid: false, transparentBackground: true, sceneAppearance: appearance as never,
+      edges: 'soft', shadows: true, textures: true, showGrid: false, transparentBackground: true, sceneAppearance: appearance.current as never,
     })
     apply()
     const unsubscribe = useViewer.subscribe((state) => {
-      if (state.sceneAppearance !== (appearance as never) || !state.textures || state.showGrid || !state.transparentBackground) apply()
+      if (state.sceneAppearance !== (appearance.current as never) || !state.textures || state.showGrid || !state.transparentBackground) apply()
     })
     const canvas = gl.domElement as HTMLCanvasElement
     const backdrop = canvas.style.backgroundImage
-    canvas.style.backgroundImage = noirBackdropCss(palette.current)
     const leave = () => useViewer.setState({ textures: saved.textures })
     window.addEventListener('pagehide', leave)
     window.addEventListener('pageshow', apply)
@@ -912,6 +912,15 @@ export function NoirLook({ source }: { source: ViewerSource }) {
       useViewer.getState().showSceneTheme(useViewer.getState().previewSceneTheme)
     }
   }, [])
+
+  // The palette, now and whenever the template changes under the look.
+  useLayoutEffect(() => {
+    kit.current?.paint(PALETTES[palette])
+    appearance.current = noirAppearance(palette)
+    useViewer.setState({ sceneAppearance: appearance.current as never })
+    ;(gl.domElement as HTMLCanvasElement).style.backgroundImage = noirBackdropCss(palette)
+    invalidate()
+  }, [palette, gl, invalidate])
 
   const addEdges = (mesh: THREE.Mesh, role: NoirRole, motion: Motion | null): THREE.LineSegments | null => {
     if (role !== 'wall' && role !== 'item') return null

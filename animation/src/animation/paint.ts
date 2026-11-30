@@ -27,9 +27,16 @@ export type LookPalette = 'noir' | 'paper'
 /** The templates that draw the Noir look in the paper palette. */
 const PAPER_TEMPLATES: ReadonlySet<string> = new Set(['pencil'])
 
+const paletteOf = (template: string): LookPalette => (PAPER_TEMPLATES.has(template) ? 'paper' : 'noir')
+
 /** The palette the chosen template draws the Noir look in. */
 export function lookPalette(): LookPalette {
-  return PAPER_TEMPLATES.has(useAnimationStore.getState().template) ? 'paper' : 'noir'
+  return paletteOf(useAnimationStore.getState().template)
+}
+
+/** The same, as a hook: a new template in the same look (Sketchbook to Pencil) changes it in place. */
+export function useLookPalette(): LookPalette {
+  return useAnimationStore((state) => paletteOf(state.template))
 }
 
 const BACKDROP: Record<LookPalette, ReadonlyArray<[number, string]>> = {

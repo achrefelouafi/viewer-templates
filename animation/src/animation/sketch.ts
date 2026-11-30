@@ -140,6 +140,7 @@ export class SketchOverlay {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(plan.vertices, 3))
     this.geometry.setAttribute('origin', new THREE.BufferAttribute(plan.origins, 3))
     this.geometry.setAttribute('sketch', new THREE.BufferAttribute(plan.times, 3))
+    if (plan.alphas) this.geometry.setAttribute('alpha', new THREE.BufferAttribute(plan.alphas, 1))
     // biome-ignore lint/suspicious/noExplicitAny: three's TSL typings can't follow this graph
     const when: any = attribute('sketch', 'vec3')
     // biome-ignore lint/suspicious/noExplicitAny: three's TSL typings can't follow this graph
@@ -161,11 +162,14 @@ export class SketchOverlay {
     const ink = new LineBasicNodeMaterial({ transparent: true, depthWrite: false })
     ink.positionNode = position
     ink.colorNode = mix(colour(plan.ink), colour(plan.fresh), fresh)
-    ink.opacityNode = drawn.mul(gone).mul(plan.opacity)
+    // Each line's own opacity when the plan gives one (Pencil's light hatching), else the plan's.
+    // biome-ignore lint/suspicious/noExplicitAny: three's TSL typings can't follow this graph
+    const alpha: any = plan.alphas ? attribute('alpha', 'float') : float(plan.opacity)
+    ink.opacityNode = drawn.mul(gone).mul(alpha)
     const through = new LineBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: false })
     through.positionNode = position
     through.colorNode = colour(plan.ink)
-    through.opacityNode = drawn.mul(gone).mul(plan.through)
+    through.opacityNode = drawn.mul(gone).mul(alpha.div(Math.max(1e-3, plan.opacity)).mul(plan.through))
     this.materials.push(ink, through)
     this.group.add(quiet(new THREE.LineSegments(this.geometry, ink), 4))
     this.group.add(quiet(new THREE.LineSegments(this.geometry, through), 4))
