@@ -136,7 +136,7 @@ export type ScanPlan = {
   end: number
 }
 
-/** Sketchbook's drawing: every line of the house's wireframe, and when each is drawn. */
+/** Night draft's drawing: every line of the house's wireframe, and when each is drawn. */
 export type SketchPlan = {
   /** Line segments, two points (six numbers) each, at rest. */
   vertices: Float32Array
@@ -1256,7 +1256,7 @@ const scan: AnimationTemplate = {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 13. Sketchbook: in the Noir look, the house is drawn as its wireframe, line by line. Piece by
+// 13. Night draft: in the Noir look, the house is drawn as its wireframe, line by line. Piece by
 //     piece in the build order, each piece's real edges are joined end to end as a hand would and
 //     every line grows out from its start; a few pieces are on the go at once. As each piece's
 //     drawing is finished its frosted body fills in behind the ink, and the ink cools into the
@@ -1265,7 +1265,7 @@ const scan: AnimationTemplate = {
 
 const sketchbook: AnimationTemplate = {
   id: 'sketch',
-  name: 'Sketchbook',
+  name: 'Night draft',
   tagline: 'The house is drawn as a wireframe, line by line, then painted into the rendered view.',
   accent: '#e0a526',
   look: 'noir',
@@ -1357,7 +1357,7 @@ const sketchbook: AnimationTemplate = {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 14. Pencil: Sketchbook's twin on paper. The Noir look in its paper palette: graphite lines on a
+// 14. Draftsman: Night draft's twin on paper. The Noir look in its paper palette: graphite lines on a
 //     cream sheet and no faces at all, a drawing rather than a model. The house is sketched piece by
 //     piece in the build order, loosely, as a hand draws: lines run a little past the corners and
 //     wander off true, the longer outlines are gone over a second time, and each floor's rooms and
@@ -1374,13 +1374,13 @@ function wobble(x: number, y: number, z: number, salt: number, out: THREE.Vector
   return out.set(h(1), h(2), h(3))
 }
 
-/** Pencil's outlines, and its hatching (a light shade that stays to the end). */
+/** Draftsman's outlines, and its hatching (a light shade that stays to the end). */
 const OUTLINE_OPACITY = 0.9
 const HATCH_OPACITY = 0.3
 
 const pencil: AnimationTemplate = {
   id: 'pencil',
-  name: 'Pencil',
+  name: 'Draftsman',
   tagline: 'Sketched loosely in pencil on paper, lines only, then painted into the rendered view.',
   accent: '#8a8f98',
   look: 'noir',

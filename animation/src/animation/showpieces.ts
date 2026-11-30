@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { float, instancedBufferAttribute, mix, smoothstep, uniform, vec3 } from 'three/tsl'
-import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu'
+import { float, instancedBufferAttribute, mix, smoothstep, texture as textureNode, uniform, uv, vec3 } from 'three/tsl'
+import { MeshBasicNodeMaterial, RenderTarget, SpriteNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import type { BuildElement } from './elements'
 import type { BoardPlan, ScanPlan } from './templates'
 
@@ -93,26 +93,31 @@ export class ScanCloud {
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly beam: THREE.Group
   private readonly beamMaterial: MeshBasicNodeMaterial
+  private disposed = false
 
-  constructor(elements: readonly BuildElement[], plan: ScanPlan) {
+  constructor(elements: readonly BuildElement[], plan: ScanPlan, renderer: WebGPURenderer | null) {
     this.plan = plan
     this.group.name = 'animation-scan'
 
-    const { positions, times, count } = samplePoints(elements, plan)
+    const { positions, times, colors, textured, count } = samplePoints(elements, plan)
+    const colour = new THREE.InstancedBufferAttribute(colors, 3)
     const material = new SpriteNodeMaterial({ transparent: true, depthWrite: false })
     const at = instancedBufferAttribute(new THREE.InstancedBufferAttribute(positions, 3))
     const when = instancedBufferAttribute(new THREE.InstancedBufferAttribute(times, 2))
+    // biome-ignore lint/suspicious/noExplicitAny: three's TSL typings can't follow this graph
+    const own: any = instancedBufferAttribute(colour)
     // biome-ignore lint/suspicious/noExplicitAny: three's TSL typings can't follow this graph
     const born: any = (when as any).x
     // biome-ignore lint/suspicious/noExplicitAny: three's TSL typings can't follow this graph
     const solid: any = (when as any).y
     const t = this.time
     material.positionNode = at
-    // In as the beam passes, white-hot for a moment, then cyan; gone as its piece turns solid.
+    // In as the beam passes, white-hot for a moment, then the colour of the surface it lies on
+    // (its material, texture and vertex colour there); gone as its piece turns solid.
     const appear = smoothstep(born, born.add(0.12), t)
     const leave = float(1).sub(smoothstep(solid, solid.add(0.55), t))
     material.opacityNode = appear.mul(leave).mul(0.95)
-    material.colorNode = mix(vec3(1, 1, 1), vec3(0.05, 0.62, 1), smoothstep(born, born.add(0.5), t))
+    material.colorNode = mix(vec3(1, 1, 1), own, smoothstep(born, born.add(0.5), t))
     material.scaleNode = float(plan.pointSize).mul(float(1).add(float(1).sub(smoothstep(born, born.add(0.3), t)).mul(1.5)))
     this.materials.push(material)
     const points = quiet(new THREE.Sprite(material), 5)
@@ -139,6 +144,27 @@ export class ScanCloud {
     this.beam.add(quiet(new THREE.Mesh(edge, edgeMaterial), 7))
     this.beam.position.set(plan.fromX, plan.minY + height / 2 - 0.5, (plan.minZ + plan.maxZ) / 2)
     this.group.add(this.beam)
+
+    // The textured points take their texture's colour once the GPU has read the textures back
+    // (a moment, well before the beam reaches them).
+    if (renderer && textured.length > 0) {
+      void readTextures(renderer, textured.map((p) => p.texture)).then((pixels) => {
+        if (this.disposed) return
+        for (const point of textured) {
+          const texels = pixels.get(point.texture)
+          if (!texels) continue
+          const { data, size } = texels
+          const px = Math.min(size - 1, Math.floor(point.u * size))
+          // The read back starts at the top row: v = 1.
+          const py = Math.min(size - 1, Math.floor((1 - point.v) * size))
+          const i = (py * size + px) * 4
+          colors[point.index * 3] = colors[point.index * 3]! * (data[i]! / 255)
+          colors[point.index * 3 + 1] = colors[point.index * 3 + 1]! * (data[i + 1]! / 255)
+          colors[point.index * 3 + 2] = colors[point.index * 3 + 2]! * (data[i + 2]! / 255)
+        }
+        colour.needsUpdate = true
+      })
+    }
   }
 
   update(time: number) {
@@ -151,6 +177,7 @@ export class ScanCloud {
   }
 
   dispose() {
+    this.disposed = true
     this.group.removeFromParent()
     for (const geometry of this.geometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
@@ -163,10 +190,124 @@ const _c = new THREE.Vector3()
 const _ab = new THREE.Vector3()
 const _ac = new THREE.Vector3()
 
+// ---------------------------------------------------------------------------------------------
+// A point's colour: the surface's own, where it lies
+
+/** A texture's colours, read back on the GPU: `size` × `size`, RGBA bytes in linear colour, top row first. */
+type Texels = { data: Uint8Array; size: number }
+const TEXELS = new WeakMap<THREE.Texture, Texels | null>()
+const TEXEL_SIZE = 64
+
+/**
+ * Reads each texture back as the GPU samples it: drawn once over a small square and copied out.
+ * It works for every texture the scene draws, compressed ones (Pascal's KTX2 materials) included,
+ * which a canvas can't read. Kept for the page; a texture that can't be drawn is left out.
+ */
+async function readTextures(renderer: WebGPURenderer, textures: readonly THREE.Texture[]): Promise<Map<THREE.Texture, Texels>> {
+  const out = new Map<THREE.Texture, Texels>()
+  const wanted = [...new Set(textures)]
+  const target = new RenderTarget(TEXEL_SIZE, TEXEL_SIZE)
+  const material = new MeshBasicNodeMaterial()
+  const plane = new THREE.PlaneGeometry(2, 2)
+  const scene = new THREE.Scene()
+  scene.add(new THREE.Mesh(plane, material))
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2)
+  camera.position.z = 1
+  try {
+    for (const texture of wanted) {
+      if (TEXELS.has(texture)) {
+        const known = TEXELS.get(texture)
+        if (known) out.set(texture, known)
+        continue
+      }
+      let texels: Texels | null = null
+      try {
+        // The texture over the square in its own 0 to 1 coordinates (its repeat is applied per point).
+        material.colorNode = textureNode(texture, uv())
+        material.needsUpdate = true
+        const previous = renderer.getRenderTarget()
+        renderer.setRenderTarget(target)
+        renderer.render(scene, camera)
+        renderer.setRenderTarget(previous)
+        const data = (await renderer.readRenderTargetPixelsAsync(target, 0, 0, TEXEL_SIZE, TEXEL_SIZE)) as Uint8Array
+        texels = { data: new Uint8Array(data), size: TEXEL_SIZE }
+      } catch {
+        texels = null
+      }
+      TEXELS.set(texture, texels)
+      if (texels) out.set(texture, texels)
+    }
+  } finally {
+    target.dispose()
+    material.dispose()
+    plane.dispose()
+  }
+  return out
+}
+
+const _uv = new THREE.Vector2()
+const _uva = new THREE.Vector2()
+const _uvb = new THREE.Vector2()
+const _uvc = new THREE.Vector2()
+const _vertex = new THREE.Color()
+
+/** A point on a textured surface: its texture, and where on it (0 to 1, repeat applied). */
+type TexturedPoint = { index: number; texture: THREE.Texture; u: number; v: number }
+
+/** The material a triangle draws with: by the geometry's groups when the mesh has several. */
+function materialOf(mesh: THREE.Mesh, triangle: number): THREE.Material | null {
+  const materials = mesh.material
+  if (!Array.isArray(materials)) return materials ?? null
+  const at = triangle * 3
+  for (const group of mesh.geometry.groups) {
+    if (at >= group.start && at < group.start + group.count) return materials[group.materialIndex ?? 0] ?? null
+  }
+  return materials[0] ?? null
+}
+
+/**
+ * The surface's colour at a point of a triangle (barycentric `u`, `v` from corner `a`), in linear
+ * colour: its material's colour times its vertex colours. Where it has a texture, the point on
+ * the texture is returned too; its colour is multiplied in once the texture is read back.
+ */
+function surfaceColour(
+  mesh: THREE.Mesh, triangle: number, a: number, b: number, c: number, u: number, v: number, out: THREE.Color,
+): { texture: THREE.Texture; u: number; v: number } | null {
+  let onTexture: { texture: THREE.Texture; u: number; v: number } | null = null
+  const material = materialOf(mesh, triangle) as (THREE.Material & { color?: THREE.Color; map?: THREE.Texture | null; vertexColors?: boolean }) | null
+  out.set(1, 1, 1)
+  if (material?.color) out.copy(material.color)
+  const geometry = mesh.geometry
+  const map = material?.map
+  const uv = geometry.getAttribute('uv') as THREE.BufferAttribute | undefined
+  if (map?.image && uv) {
+    _uva.fromBufferAttribute(uv, a)
+    _uvb.fromBufferAttribute(uv, b)
+    _uvc.fromBufferAttribute(uv, c)
+    _uv.copy(_uva).addScaledVector(_uvb.sub(_uva), u).addScaledVector(_uvc.sub(_uva), v)
+    if (map.matrixAutoUpdate) map.updateMatrix()
+    _uv.applyMatrix3(map.matrix)
+    onTexture = { texture: map, u: _uv.x - Math.floor(_uv.x), v: _uv.y - Math.floor(_uv.y) }
+  }
+  const colour = geometry.getAttribute('color') as THREE.BufferAttribute | undefined
+  if (material?.vertexColors && colour) {
+    const w = 1 - u - v
+    _vertex.setRGB(
+      colour.getX(a) * w + colour.getX(b) * u + colour.getX(c) * v,
+      colour.getY(a) * w + colour.getY(b) * u + colour.getY(c) * v,
+      colour.getZ(a) * w + colour.getZ(b) * u + colour.getZ(c) * v,
+    )
+    out.multiply(_vertex)
+  }
+  return onTexture
+}
+
+const _colour = new THREE.Color()
+
 /**
  * Points on the surfaces of every piece at rest, spread by area: each piece gets a share of the
  * budget by its size, spread over its triangles by their area. Each point carries when the beam
- * reaches it and when its piece turns solid.
+ * reaches it and when its piece turns solid, and the colour of the surface there.
  */
 function samplePoints(elements: readonly BuildElement[], plan: ScanPlan) {
   const weights = elements.map((e) => {
@@ -176,6 +317,8 @@ function samplePoints(elements: readonly BuildElement[], plan: ScanPlan) {
   const totalWeight = weights.reduce((sum, w) => sum + w, 0)
   const positions: number[] = []
   const times: number[] = []
+  const colors: number[] = []
+  const textured: TexturedPoint[] = []
   let random = 12345
   const next = () => {
     random = (random * 16807) % 2147483647
@@ -193,7 +336,7 @@ function samplePoints(elements: readonly BuildElement[], plan: ScanPlan) {
       if (mesh.isMesh && mesh.geometry?.getAttribute('position')) meshes.push(mesh)
     })
     // Triangles with their areas, across all the piece's meshes (a sample of them on a dense model).
-    const triangles: Array<{ mesh: THREE.Mesh; a: number; b: number; c: number; area: number }> = []
+    const triangles: Array<{ mesh: THREE.Mesh; index: number; a: number; b: number; c: number; area: number }> = []
     for (const mesh of meshes) {
       const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute
       const indexAttr = mesh.geometry.getIndex()
@@ -207,7 +350,7 @@ function samplePoints(elements: readonly BuildElement[], plan: ScanPlan) {
         _b.fromBufferAttribute(position, b).applyMatrix4(mesh.matrixWorld)
         _c.fromBufferAttribute(position, c).applyMatrix4(mesh.matrixWorld)
         const area = _ab.subVectors(_b, _a).cross(_ac.subVectors(_c, _a)).length() / 2
-        if (area > 1e-6) triangles.push({ mesh, a, b, c, area })
+        if (area > 1e-6) triangles.push({ mesh, index: i, a, b, c, area })
       }
     }
     if (triangles.length === 0) return
@@ -240,7 +383,13 @@ function samplePoints(elements: readonly BuildElement[], plan: ScanPlan) {
       positions.push(x, y, z)
       const k = clamp01((x - plan.fromX) / Math.max(0.01, plan.toX - plan.fromX))
       times.push(plan.sweepStart + k * (plan.sweepEnd - plan.sweepStart), solid)
+      const onTexture = surfaceColour(tri.mesh, tri.index, tri.a, tri.b, tri.c, u, v, _colour)
+      if (onTexture) textured.push({ index: colors.length / 3, ...onTexture })
+      colors.push(_colour.r, _colour.g, _colour.b)
     }
   })
-  return { positions: new Float32Array(positions), times: new Float32Array(times), count: positions.length / 3 }
+  return {
+    positions: new Float32Array(positions), times: new Float32Array(times), colors: new Float32Array(colors),
+    textured, count: positions.length / 3,
+  }
 }

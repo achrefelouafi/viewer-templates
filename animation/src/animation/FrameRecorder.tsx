@@ -31,7 +31,7 @@ const HOLD_SECONDS = 1.5
 /** A Noir build (Blueprint): seconds held in the Noir look, then the cross-fade back to daylight. */
 const NOIR_HOLD_SECONDS = 0.8
 const CROSSFADE_SECONDS = 1.2
-/** Sketchbook's painting from the wireframe onto the rendered view (`paint.ts`). */
+/** Night draft's painting from the wireframe onto the rendered view (`paint.ts`). */
 const PAINT_SECONDS = 2.8
 /** Frames drawn and thrown away before the first one is kept: the new size and look build their shaders. */
 const WARMUP_FRAMES = 24

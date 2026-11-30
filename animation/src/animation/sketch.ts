@@ -6,7 +6,7 @@ import { edgeSegments } from './NoirLook'
 import type { SketchPlan } from './templates'
 
 /**
- * The Sketchbook template's overlay, in the Noir look: the house's wireframe drawn line by line.
+ * The Night draft template's overlay, in the Noir look: the house's wireframe drawn line by line.
  * Each piece's real edges (the same ones the Noir look draws, `edgeSegments`) are joined end to end
  * as a hand would, and every line grows from its start to its end; once a piece is drawn its
  * frosted body fills in behind the ink and the ink fades into the Noir edges underneath. The
@@ -162,7 +162,7 @@ export class SketchOverlay {
     const ink = new LineBasicNodeMaterial({ transparent: true, depthWrite: false })
     ink.positionNode = position
     ink.colorNode = mix(colour(plan.ink), colour(plan.fresh), fresh)
-    // Each line's own opacity when the plan gives one (Pencil's light hatching), else the plan's.
+    // Each line's own opacity when the plan gives one (Draftsman's light hatching), else the plan's.
     // biome-ignore lint/suspicious/noExplicitAny: three's TSL typings can't follow this graph
     const alpha: any = plan.alphas ? attribute('alpha', 'float') : float(plan.opacity)
     ink.opacityNode = drawn.mul(gone).mul(alpha)

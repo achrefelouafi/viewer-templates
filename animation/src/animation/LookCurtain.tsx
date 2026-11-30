@@ -14,7 +14,7 @@ import { templateById } from './templates'
  * while covered (the new shaders build unseen) and the curtain fades away. Plain CSS over the
  * canvas: it costs the 3D nothing.
  *
- * A template that ends in a painting (`outro: 'paint'`, Sketchbook) goes back differently: its last
+ * A template that ends in a painting (`outro: 'paint'`, Night draft) goes back differently: its last
  * frame is kept as a picture over the stage, the look switches under it, and brush strokes rub the
  * picture away onto the rendered view (`paint.ts`).
  */

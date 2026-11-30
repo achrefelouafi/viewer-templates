@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { useAnimationStore } from './store'
 
 /**
- * Sketchbook's finale (`outro: 'paint'`): the finished wireframe is painted over into the rendered
+ * Night draft's finale (`outro: 'paint'`): the finished wireframe is painted over into the rendered
  * view with broad brush strokes. The scene can't draw two looks at once, so the last Noir frame is
  * kept as a picture (`takeSnapshot`), the look switches to the viewer's own under it, and the
  * picture is rubbed away stroke by stroke (`PaintWipe`), each stroke showing the rendered view
@@ -16,9 +16,9 @@ const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t)
 // The Noir backdrop
 
 /**
- * The Noir look's backdrop (Blueprint, Sketchbook, Pencil): a soft light in the middle fading out
+ * The Noir look's backdrop (Blueprint, Night draft, Draftsman): a soft light in the middle fading out
  * to the corners, always behind the building wherever the camera goes. Noir's is grey to near
- * black; the paper palette's (Pencil) is a cream sheet darkening to warm grey. The canvas is
+ * black; the paper palette's (Draftsman) is a cream sheet darkening to warm grey. The canvas is
  * transparent while the look is on and this sits behind it as CSS (`NoirLook`); the curtain, the
  * painting's picture and a video's frames draw the same one (`drawNoirBackdrop`).
  */
@@ -34,7 +34,7 @@ export function lookPalette(): LookPalette {
   return paletteOf(useAnimationStore.getState().template)
 }
 
-/** The same, as a hook: a new template in the same look (Sketchbook to Pencil) changes it in place. */
+/** The same, as a hook: a new template in the same look (Night draft to Draftsman) changes it in place. */
 export function useLookPalette(): LookPalette {
   return useAnimationStore((state) => paletteOf(state.template))
 }

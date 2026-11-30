@@ -17,7 +17,7 @@ import { notWarmup, type WarmItem, Warmup } from './warmup'
  * pale ghosts for the furniture. No ground: the site's ground and Pascal's backdrop are left out, and
  * the building stands on a radial gradient behind the see-through canvas (`noirBackdropCss`).
  *
- * Pencil draws the same look in the paper palette (`PAPER`): only graphite lines on a cream sheet,
+ * Draftsman draws the same look in the paper palette (`PAPER`): only graphite lines on a cream sheet,
  * no faces at all, like a drawing.
  * Furniture, doors, windows and floors come into their own colours as their floor develops
  * (`ink.ts`): colour copies of the viewer's own materials draw there while the wireframe steps aside.
@@ -69,7 +69,7 @@ const NOIR: Palette = {
   glassOpacity: 0.1,
 }
 
-/** Pencil's paper: only graphite lines on a cream sheet. The faces draw nothing (opacity 0). */
+/** Draftsman's paper: only graphite lines on a cream sheet. The faces draw nothing (opacity 0). */
 const PAPER: Palette = {
   bg: '#f3eee3',
   ground: '#ebe4d6',
@@ -793,7 +793,7 @@ export function prepareEdges(geometry: THREE.BufferGeometry) {
   edgeLines(geometry, EDGE_THRESHOLD_DEG)
 }
 
-/** A geometry's edge segments as the wireframe draws them (local space, two points each): Sketchbook's pen traces them. */
+/** A geometry's edge segments as the wireframe draws them (local space, two points each): Night draft's pen traces them. */
 export function edgeSegments(geometry: THREE.BufferGeometry): Float32Array {
   return edgeLines(geometry, EDGE_THRESHOLD_DEG)
 }

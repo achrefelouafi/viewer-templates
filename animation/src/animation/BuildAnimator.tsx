@@ -5,6 +5,7 @@ import type { CameraControlsImpl } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
+import type { WebGPURenderer } from 'three/webgpu'
 import { CrewOverlay } from './crew'
 import { KitBoard, ScanCloud } from './showpieces'
 import { SnapshotTaker } from './paint'
@@ -55,7 +56,7 @@ type Run = {
   /** Model kit's sheet, Scan's point cloud. */
   board: KitBoard | null
   scan: ScanCloud | null
-  /** Sketchbook's wireframe, drawn line by line. */
+  /** Night draft's wireframe, drawn line by line. */
   sketch: SketchOverlay | null
   /** The Noir look's paper plans, one per floor. */
   papers: PaperSheet[]
@@ -154,7 +155,7 @@ function restore(run: Run) {
 /** A level's name as the navigator shows it ("Ground floor", "Floor 1"), for the paper's corner. */
 type LevelNamer = (levelId: string) => string | null
 
-function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelNamer): Run | null {
+function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelNamer, renderer: WebGPURenderer | null): Run | null {
   const set = collectBuild(source)
   if (!set) return null
   const template = templateById(useAnimationStore.getState().template)
@@ -190,7 +191,7 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   const board = timeline.board ? new KitBoard(timeline.board) : null
   if (board) scene.add(board.group)
   // Sampled from the pieces at rest, before any of them moves.
-  const scan = timeline.scan ? new ScanCloud(set.elements, timeline.scan) : null
+  const scan = timeline.scan ? new ScanCloud(set.elements, timeline.scan, renderer) : null
   if (scan) scene.add(scan.group)
   const sketch = timeline.sketch ? new SketchOverlay(timeline.sketch) : null
   if (sketch) scene.add(sketch.group)
@@ -362,6 +363,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
   const controls = useThree((state) => state.controls) as Controls | null
   const invalidate = useThree((state) => state.invalidate)
   const canvas = useThree((state) => state.gl.domElement)
+  const gl = useThree((state) => state.gl)
   const runRef = useRef<Run | null>(null)
   const runId = useAnimationStore((state) => state.runId)
   const status = useAnimationStore((state) => state.status)
@@ -383,7 +385,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
       restore(previous)
       runRef.current = null
     }
-    const run = startRun(sourceRef.current, scene, (id) => levelNameRef.current(id))
+    const run = startRun(sourceRef.current, scene, (id) => levelNameRef.current(id), gl as unknown as WebGPURenderer)
     if (!run) {
       useAnimationStore.setState({ status: 'idle', pieceCount: 0, duration: 0 })
       return
@@ -406,7 +408,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
       else frameBuild(controls, run.set, FRAMING_SPREAD[store.template] ?? 0.15)
     }
     invalidate()
-  }, [runId, ready, scene, controls, invalidate])
+  }, [runId, ready, scene, controls, invalidate, gl])
 
   // Stopping puts everything back where it was.
   useEffect(() => {
@@ -639,7 +641,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
       <Precompiler ready={ready} source={source} />
       {/* Renders a build to a video, frame by frame, when the Render dialog asks. */}
       <FrameRecorder />
-      {/* Keeps the last frame as a picture for a template that paints its way out (Sketchbook). */}
+      {/* Keeps the last frame as a picture for a template that paints its way out (Night draft). */}
       <SnapshotTaker />
       {noir && <NoirLook source={source} />}
     </>
