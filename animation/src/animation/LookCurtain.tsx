@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { useNoirWanted } from './BuildAnimator'
-import { NOIR_BACKDROP_CSS, PaintWipe, takeSnapshot } from './paint'
+import { noirBackdropCss, PaintWipe, takeSnapshot } from './paint'
 import { useRendering } from './render'
 import { useAnimationStore } from './store'
 import { templateById } from './templates'
@@ -148,7 +148,7 @@ export function LookCurtain() {
       className="pointer-events-none absolute inset-0"
       style={{
         zIndex: 5,
-        background: NOIR_BACKDROP_CSS,
+        background: noirBackdropCss(),
         clipPath: fade || covered || phase === 'closing' ? undefined : 'circle(0% at 50% 50%)',
         animation: phase === 'closing'
           ? fade

@@ -1,5 +1,6 @@
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect } from 'react'
+import { useAnimationStore } from './store'
 
 /**
  * Sketchbook's finale (`outro: 'paint'`): the finished wireframe is painted over into the rendered
@@ -15,18 +16,36 @@ const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t)
 // The Noir backdrop
 
 /**
- * The Noir look's backdrop (Blueprint, Sketchbook): a soft grey light in the middle fading to near
- * black at the corners, always behind the building wherever the camera goes. The canvas is
+ * The Noir look's backdrop (Blueprint, Sketchbook, Pencil): a soft light in the middle fading out
+ * to the corners, always behind the building wherever the camera goes. Noir's is grey to near
+ * black; the paper palette's (Pencil) is a cream sheet darkening to warm grey. The canvas is
  * transparent while the look is on and this sits behind it as CSS (`NoirLook`); the curtain, the
  * painting's picture and a video's frames draw the same one (`drawNoirBackdrop`).
  */
-export const NOIR_BACKDROP_STOPS: ReadonlyArray<[number, string]> = [[0, '#3a3e44'], [0.45, '#16181b'], [0.85, '#08090a']]
-export const NOIR_BACKDROP_CSS = `radial-gradient(circle at 50% 50%, ${NOIR_BACKDROP_STOPS.map(([at, colour]) => `${colour} ${at * 100}%`).join(', ')})`
+export type LookPalette = 'noir' | 'paper'
+
+/** The templates that draw the Noir look in the paper palette. */
+const PAPER_TEMPLATES: ReadonlySet<string> = new Set(['pencil'])
+
+/** The palette the chosen template draws the Noir look in. */
+export function lookPalette(): LookPalette {
+  return PAPER_TEMPLATES.has(useAnimationStore.getState().template) ? 'paper' : 'noir'
+}
+
+const BACKDROP: Record<LookPalette, ReadonlyArray<[number, string]>> = {
+  noir: [[0, '#3a3e44'], [0.45, '#16181b'], [0.85, '#08090a']],
+  paper: [[0, '#fdfbf6'], [0.5, '#f1ebdf'], [1, '#d9cfbe']],
+}
+
+/** The backdrop as CSS, for the palette in use. */
+export function noirBackdropCss(palette: LookPalette = lookPalette()): string {
+  return `radial-gradient(circle at 50% 50%, ${BACKDROP[palette].map(([at, colour]) => `${colour} ${at * 100}%`).join(', ')})`
+}
 
 /** The backdrop over a whole canvas, as the CSS draws it (a circle out to the farthest corner). */
 export function drawNoirBackdrop(context: CanvasRenderingContext2D, width: number, height: number) {
   const gradient = context.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width / 2, height / 2))
-  for (const [at, colour] of NOIR_BACKDROP_STOPS) gradient.addColorStop(at, colour)
+  for (const [at, colour] of BACKDROP[lookPalette()]) gradient.addColorStop(at, colour)
   context.save()
   context.globalAlpha = 1
   context.globalCompositeOperation = 'source-over'

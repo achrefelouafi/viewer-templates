@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { length, mix, mrt, output, positionLocal, screenSize, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
 import { LineBasicNodeMaterial, MeshStandardNodeMaterial, type Node, type NodeBuilder, type NodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { colourMaterial, notColoured } from './ink'
-import { NOIR_BACKDROP_CSS } from './paint'
+import { type LookPalette, lookPalette, noirBackdropCss } from './paint'
 import { notWarmup, type WarmItem, Warmup } from './warmup'
 
 /**
@@ -15,7 +15,10 @@ import { notWarmup, type WarmItem, Warmup } from './warmup'
  * guided tour's `TourNoir`): a wireframe the way the Pascal Noir editor draws it. Frosted walls with
  * bright edges where the eye reads an outline (coplanar triangles merged, so no stray diagonals),
  * pale ghosts for the furniture. No ground: the site's ground and Pascal's backdrop are left out, and
- * the building stands on a radial gradient behind the see-through canvas (`NOIR_BACKDROP_CSS`).
+ * the building stands on a radial gradient behind the see-through canvas (`noirBackdropCss`).
+ *
+ * Pencil draws the same look in the paper palette (`PAPER`): white card walls and furniture with
+ * graphite edges, on a cream sheet, like an architect's white massing model.
  * Furniture, doors, windows and floors come into their own colours as their floor develops
  * (`ink.ts`): colour copies of the viewer's own materials draw there while the wireframe steps aside.
  *
@@ -66,16 +69,38 @@ const NOIR: Palette = {
   glassOpacity: 0.1,
 }
 
+/** Pencil's paper: white card walls and furniture with graphite edges, on a cream sheet. */
+const PAPER: Palette = {
+  bg: '#f3eee3',
+  ground: '#ebe4d6',
+  glow: '#ffffff',
+  wall: '#ffffff',
+  wallOpacity: 0.55,
+  edge: '#26262c',
+  wallEdgeOpacity: 0.72,
+  item: '#fbfaf6',
+  itemOpacity: 0.5,
+  itemEdgeOpacity: 0.55,
+  floor: '#ffffff',
+  floorOpacity: 0.6,
+  glass: '#cbd8de',
+  glassOpacity: 0.35,
+}
+
+const PALETTES: Record<LookPalette, Palette> = { noir: NOIR, paper: PAPER }
+
 /** Pascal's scene theme for the look: the Noir editor's background, ground and light rig. */
-function noirAppearance() {
+function noirAppearance(palette: LookPalette) {
   const base = getSceneTheme('night')
+  const colours = PALETTES[palette]
+  const paper = palette === 'paper'
   return {
     ...base,
-    background: NOIR.bg,
+    background: colours.bg,
     backgroundSky: null,
-    ground: NOIR.ground,
-    ambient: { color: '#ffffff', intensity: 0.55 },
-    hemi: { sky: '#ffffff', ground: '#0b0b0b', intensity: 0.9 },
+    ground: colours.ground,
+    ambient: { color: '#ffffff', intensity: paper ? 1.1 : 0.55 },
+    hemi: { sky: '#ffffff', ground: paper ? '#d9d1c2' : '#0b0b0b', intensity: 0.9 },
     lights: [
       { position: [-9, 16, 8] as [number, number, number], color: '#ffffff', intensity: 2.2, castShadow: true },
       { position: [10, 6, -10] as [number, number, number], color: '#ffffff', intensity: 0.6 },
@@ -835,6 +860,9 @@ export function NoirLook({ source }: { source: ViewerSource }) {
 
   const kit = useRef<Kit | null>(null)
   kit.current ??= kitForPage()
+  // In the palette the template draws it in (the page's kit is shared: set every time it mounts).
+  const palette = useRef(lookPalette())
+  kit.current.paint(PALETTES[palette.current])
   const warmup = useRef<Warmup | null>(null)
   const stash = useRef({
     meshes: new Map<THREE.Mesh, MeshStash>(),
@@ -851,7 +879,7 @@ export function NoirLook({ source }: { source: ViewerSource }) {
   // The Noir theme and Pascal's ink edges, set on the store directly so nothing is written to the
   // visitor's saved preferences; the viewer's own look comes back on unmount.
   useLayoutEffect(() => {
-    const appearance = noirAppearance()
+    const appearance = noirAppearance(palette.current)
     const before = useViewer.getState()
     const saved = {
       edges: before.edges, shadows: before.shadows, textures: before.textures, showGrid: before.showGrid,
@@ -868,7 +896,7 @@ export function NoirLook({ source }: { source: ViewerSource }) {
     })
     const canvas = gl.domElement as HTMLCanvasElement
     const backdrop = canvas.style.backgroundImage
-    canvas.style.backgroundImage = NOIR_BACKDROP_CSS
+    canvas.style.backgroundImage = noirBackdropCss(palette.current)
     const leave = () => useViewer.setState({ textures: saved.textures })
     window.addEventListener('pagehide', leave)
     window.addEventListener('pageshow', apply)

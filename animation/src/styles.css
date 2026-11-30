@@ -499,6 +499,9 @@ main[data-source] > div:has([class*="pascal-loader-"]) [class*="pascal-loader-"]
 .anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-paint { animation: anim-paint 3s ease-in-out infinite; }
 @keyframes anim-sketch { 0%, 5% { stroke-dashoffset: 110; } 50%, 100% { stroke-dashoffset: 0; } }
 @keyframes anim-paint { 0%, 50% { transform: scaleX(0); } 85%, 100% { transform: scaleX(1); } }
+.anim-pencil-line { stroke-dasharray: 150; stroke-dashoffset: 0; }
+.anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-pencil-line { animation: anim-pencil-line 3s ease-in-out infinite; }
+@keyframes anim-pencil-line { 0%, 5% { stroke-dashoffset: 150; } 65%, 100% { stroke-dashoffset: 0; } }
 /* Code build's split screen (CodeChat.tsx): the conversation on the left, the 3D view on the right;
    one above the other on a narrow screen. Colours come from the glass palette, so it follows the
    interface theme. */

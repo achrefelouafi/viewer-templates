@@ -152,15 +152,20 @@ export class SketchOverlay {
     // Wet ink glows warm for a moment, then cools to the wireframe's white and gives way to the
     // Noir edges as the piece fills in.
     const fresh = float(1).sub(smoothstep(when.y, when.y.add(0.6), t))
-    const gone = float(1).sub(smoothstep(when.z, when.z.add(0.6), t))
+    // Down to `rest` (none by default) once its piece has filled in.
+    const gone = mix(float(1), float(plan.rest ?? 0), smoothstep(when.z, when.z.add(0.6), t))
+    const colour = (hex: string) => {
+      const c = new THREE.Color(hex)
+      return vec3(c.r, c.g, c.b)
+    }
     const ink = new LineBasicNodeMaterial({ transparent: true, depthWrite: false })
     ink.positionNode = position
-    ink.colorNode = mix(vec3(0.95, 0.96, 0.98), vec3(1, 0.8, 0.42), fresh)
-    ink.opacityNode = drawn.mul(gone).mul(0.95)
+    ink.colorNode = mix(colour(plan.ink), colour(plan.fresh), fresh)
+    ink.opacityNode = drawn.mul(gone).mul(plan.opacity)
     const through = new LineBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: false })
     through.positionNode = position
-    through.colorNode = vec3(0.95, 0.96, 0.98)
-    through.opacityNode = drawn.mul(gone).mul(0.18)
+    through.colorNode = colour(plan.ink)
+    through.opacityNode = drawn.mul(gone).mul(plan.through)
     this.materials.push(ink, through)
     this.group.add(quiet(new THREE.LineSegments(this.geometry, ink), 4))
     this.group.add(quiet(new THREE.LineSegments(this.geometry, through), 4))

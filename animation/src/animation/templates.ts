@@ -144,6 +144,14 @@ export type SketchPlan = {
   origins: Float32Array
   /** Per point: when its segment starts and finishes drawing, and when its piece has filled in (the ink fades then). */
   times: Float32Array
+  /** The ink's colour just drawn, and after. */
+  fresh: string
+  ink: string
+  opacity: number
+  /** Opacity of a faint copy drawn through whatever stands in front. */
+  through: number
+  /** Share of its opacity a line keeps once its piece has filled in (0, gone, by default). */
+  rest?: number
   start: number
   /** Every line gone by then. */
   inkEnd: number
@@ -193,7 +201,7 @@ export type Timeline = {
 
 export type TemplateId =
   | 'blueprint' | 'timelapse' | 'skydrop' | 'magnetic' | 'ripple' | 'tornado' | 'popup' | 'rooms' | 'agents'
-  | 'kit' | 'code' | 'scan' | 'sketch'
+  | 'kit' | 'code' | 'scan' | 'sketch' | 'pencil'
 
 /** What the person chose for a template, besides the template itself. */
 export type BuildOptions = {
@@ -1266,29 +1274,7 @@ const sketchbook: AnimationTemplate = {
     const origins: number[] = []
     const times: number[] = []
 
-    // In the build order; within a group, the piece nearest the last one next, as a hand would.
-    const ranked = [...set.elements].sort((a, b) => byRank(a, b) || a.seed - b.seed)
-    const order: BuildElement[] = []
-    const at = new THREE.Vector3(set.center.x, set.groundY, set.center.z)
-    for (let i = 0; i < ranked.length;) {
-      const rank = buildRank(ranked[i]!)
-      const pool: BuildElement[] = []
-      while (i < ranked.length && buildRank(ranked[i]!) === rank) pool.push(ranked[i++]!)
-      while (pool.length > 0) {
-        let pick = 0
-        let best = Infinity
-        pool.forEach((e, k) => {
-          const d = Math.hypot(e.center.x - at.x, e.box.min.y - at.y, e.center.z - at.z)
-          if (d < best) {
-            best = d
-            pick = k
-          }
-        })
-        const e = pool.splice(pick, 1)[0]!
-        order.push(e)
-        at.set(e.center.x, e.box.min.y, e.center.z)
-      }
-    }
+    const order = handOrder(set)
 
     // Each piece's lines, and how long it takes to draw: more line, longer, but not in proportion.
     const wires = order.map((e) => pieceWire(e))
@@ -1359,6 +1345,8 @@ const sketchbook: AnimationTemplate = {
         vertices: new Float32Array(vertices),
         origins: new Float32Array(origins),
         times: new Float32Array(times),
+        // Wet ink glows warm, cools to the wireframe's white and gives way to the Noir edges.
+        fresh: '#ffcc6b', ink: '#f2f4f8', opacity: 0.95, through: 0.18,
         start,
         inkEnd: end + 1.5,
       },
@@ -1366,8 +1354,206 @@ const sketchbook: AnimationTemplate = {
   },
 }
 
+// ---------------------------------------------------------------------------------------------
+// 14. Pencil: Sketchbook's twin on paper. The Noir look in its paper palette: white card walls and
+//     furniture with graphite edges on a cream sheet, like an architect's white massing model. The
+//     house is sketched piece by piece in the build order, loosely, as a hand draws: lines run a
+//     little past the corners and wander off true, the longer outlines are gone over a second time,
+//     and each floor's rooms are hatched across. A piece fills in as white card once it is drawn,
+//     and its pencil stays on it, faint. Once the whole house is drawn, brush strokes paint the
+//     rendered view over the drawing (`outro: 'paint'`).
+
+/** A wobble the same for every line through a point: from -1 to 1, per axis. */
+function wobble(x: number, y: number, z: number, salt: number, out: THREE.Vector3): THREE.Vector3 {
+  const h = (k: number) => {
+    const v = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719 + salt * 19.19 + k * 4.1) * 43758.5453
+    return (v - Math.floor(v)) * 2 - 1
+  }
+  return out.set(h(1), h(2), h(3))
+}
+
+const pencil: AnimationTemplate = {
+  id: 'pencil',
+  name: 'Pencil',
+  tagline: 'Sketched loosely in pencil on paper, filled in as a white card model, then painted.',
+  accent: '#8a8f98',
+  look: 'noir',
+  outro: 'paint',
+  build(set) {
+    const tracks = new Map<string, Track>()
+    const vertices: number[] = []
+    const origins: number[] = []
+    const times: number[] = []
+    const order = handOrder(set)
+    const jitter = THREE.MathUtils.clamp(set.radius * 0.004, 0.01, 0.04)
+    const overshoot = THREE.MathUtils.clamp(set.radius * 0.012, 0.05, 0.22)
+    const _w = new THREE.Vector3()
+    let budget = RUN_SEGMENTS
+
+    /** A run as a hand draws it: each point off true a little, and running past both ends. */
+    const loose = (run: number[], salt: number): number[] => {
+      const points: number[] = []
+      for (let i = 0; i < run.length; i += 3) {
+        wobble(run[i]!, run[i + 1]!, run[i + 2]!, salt, _w)
+        points.push(run[i]! + _w.x * jitter, run[i + 1]! + _w.y * jitter * 0.5, run[i + 2]! + _w.z * jitter)
+      }
+      if (points.length < 6) return points
+      const extend = (from: number, toward: number, amount: number) => {
+        const dx = points[from]! - points[toward]!
+        const dy = points[from + 1]! - points[toward + 1]!
+        const dz = points[from + 2]! - points[toward + 2]!
+        const l = Math.hypot(dx, dy, dz)
+        if (l < 1e-4) return null
+        const k = Math.min(amount, l * 0.4) / l
+        return [points[from]! + dx * k, points[from + 1]! + dy * k, points[from + 2]! + dz * k]
+      }
+      wobble(run[0]!, run[1]!, run[2]!, salt + 7, _w)
+      const head = extend(0, 3, overshoot * (0.4 + Math.abs(_w.x) * 0.8))
+      const n = points.length
+      const tail = extend(n - 3, n - 6, overshoot * (0.6 + Math.abs(_w.y) * 0.9))
+      return [...(head ?? []), ...points, ...(tail ?? [])]
+    }
+
+    /** Each floor's rooms, hatched across at 45°: strokes clipped to the room's outline. */
+    const hatched = new Set<number>()
+    const hatch = (storey: number, y: number): number[][] => {
+      if (hatched.has(storey)) return []
+      hatched.add(storey)
+      const strokes: number[][] = []
+      const gap = THREE.MathUtils.clamp(set.radius * 0.045, 0.22, 0.7)
+      for (const room of set.rooms) {
+        if (room.storey !== storey || room.outline.length < 3) continue
+        const { min, max } = room.box
+        const step = gap / 4
+        let n = 0
+        for (let k = min.x + min.z + gap * 0.5; k < max.x + max.z && n < 40; k += gap, n++) {
+          // Along x + z = k, kept where it is inside the room.
+          const ax = Math.max(min.x, k - max.z)
+          const bx = Math.min(max.x, k - min.z)
+          let stroke: number[] = []
+          for (let x = ax; x <= bx + 1e-6; x += step) {
+            const z = k - x
+            if (insideOutline(room.outline, x, z)) stroke.push(x, y, z)
+            else if (stroke.length) {
+              if (stroke.length >= 6) strokes.push(stroke)
+              stroke = []
+            }
+          }
+          if (stroke.length >= 6) strokes.push(n % 2 ? stroke : reverseRun(stroke))
+        }
+      }
+      return strokes
+    }
+
+    // Each piece's strokes: its wireframe loosely, the long outlines again, and a floor's hatching.
+    const strokesOf = order.map((e) => {
+      const runs = pieceWire(e)
+      const strokes = runs.map((run) => loose(run, 1))
+      for (const run of runs) if (runLength(run) > 1.2) strokes.push(loose(run, 2))
+      if (e.phase === 'ground') strokes.push(...hatch(e.storey, e.box.max.y + 0.012))
+      return strokes
+    })
+    const lengths = strokesOf.map((strokes) => strokes.reduce((sum, s) => sum + runLength(s), 0))
+    const weights = lengths.map((l) => Math.sqrt(l) + 0.6)
+    const total = weights.reduce((sum, w) => sum + w, 0)
+    const drawing = THREE.MathUtils.clamp(order.length * 0.6, 7, 32)
+    const start = 0.9
+    const OVERLAP = 0.5
+    let t = start
+    let end = start
+    order.forEach((e, index) => {
+      const strokes = strokesOf[index]!
+      const span = (drawing * weights[index]!) / total / OVERLAP
+      const from = t
+      t += span * OVERLAP
+      const segmentsFrom = times.length
+      // A beat between strokes as the pencil lifts.
+      const gap = 0.1 * Math.max(0.02, lengths[index]!) / Math.max(1, strokes.length)
+      const share = span / Math.max(1e-3, lengths[index]! + gap * strokes.length)
+      let u = from
+      for (const stroke of strokes) {
+        u += gap * share
+        for (let i = 3; i < stroke.length && budget > 0; i += 3, budget--) {
+          const ax = stroke[i - 3]!
+          const ay = stroke[i - 2]!
+          const az = stroke[i - 1]!
+          const bx = stroke[i]!
+          const by = stroke[i + 1]!
+          const bz = stroke[i + 2]!
+          const done = u + Math.hypot(bx - ax, by - ay, bz - az) * share
+          vertices.push(ax, ay, az, bx, by, bz)
+          origins.push(ax, ay, az, ax, ay, az)
+          times.push(u, done, 0, u, done, 0)
+          u = done
+        }
+      }
+      // Drawn: it fills in as white card, and its pencil stays on it, faint.
+      const fill = Math.max(from + span * 0.85, u - 0.1)
+      tracks.set(e.id, { start: fill, duration: e.phase === 'openings' || e.phase === 'items' ? 0.45 : 0.55, motion: { kind: 'rise', inOut: true } })
+      for (let i = segmentsFrom + 2; i < times.length; i += 3) times[i] = fill + 0.4
+      end = Math.max(end, fill + 0.6, u)
+    })
+
+    return {
+      tracks,
+      // A beat on the finished drawing before it is painted.
+      duration: end + 1.2,
+      orbit: Math.PI * 0.4,
+      noir: { papers: [], develop: [], rest: [1e6, 1e6 + 1] },
+      sketch: {
+        vertices: new Float32Array(vertices),
+        origins: new Float32Array(origins),
+        times: new Float32Array(times),
+        // Soft graphite: darkest as it is laid down, then a lighter grey that stays.
+        fresh: '#141418', ink: '#4a4a52', opacity: 0.9, through: 0.12, rest: 0.45,
+        start,
+        inkEnd: end + 2,
+      },
+    }
+  },
+}
+
+function runLength(run: readonly number[]): number {
+  let length = 0
+  for (let i = 3; i < run.length; i += 3) length += Math.hypot(run[i]! - run[i - 3]!, run[i + 1]! - run[i - 2]!, run[i + 2]! - run[i - 1]!)
+  return length
+}
+
+function reverseRun(run: readonly number[]): number[] {
+  const out: number[] = []
+  for (let i = run.length - 3; i >= 0; i -= 3) out.push(run[i]!, run[i + 1]!, run[i + 2]!)
+  return out
+}
+
+/** The build order; within a group, the piece nearest the last one next, as a hand would go. */
+function handOrder(set: BuildSet): BuildElement[] {
+  const ranked = [...set.elements].sort((a, b) => byRank(a, b) || a.seed - b.seed)
+  const order: BuildElement[] = []
+  const at = new THREE.Vector3(set.center.x, set.groundY, set.center.z)
+  for (let i = 0; i < ranked.length;) {
+    const rank = buildRank(ranked[i]!)
+    const pool: BuildElement[] = []
+    while (i < ranked.length && buildRank(ranked[i]!) === rank) pool.push(ranked[i++]!)
+    while (pool.length > 0) {
+      let pick = 0
+      let best = Infinity
+      pool.forEach((e, k) => {
+        const d = Math.hypot(e.center.x - at.x, e.box.min.y - at.y, e.center.z - at.z)
+        if (d < best) {
+          best = d
+          pick = k
+        }
+      })
+      const e = pool.splice(pick, 1)[0]!
+      order.push(e)
+      at.set(e.center.x, e.box.min.y, e.center.z)
+    }
+  }
+  return order
+}
+
 export const TEMPLATES: readonly AnimationTemplate[] = [
-  blueprint, timelapse, skydrop, magnetic, ripple, tornado, popup, rooms, agents, kit, code, scan, sketchbook,
+  blueprint, timelapse, skydrop, magnetic, ripple, tornado, popup, rooms, agents, kit, code, scan, sketchbook, pencil,
 ]
 
 
