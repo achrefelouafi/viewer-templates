@@ -493,6 +493,12 @@ main[data-source] > div:has([class*="pascal-loader-"]) [class*="pascal-loader-"]
 @keyframes anim-code-line { 0% { transform: scaleX(0); } 40%, 100% { transform: scaleX(1); } }
 .anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-scan-beam { animation: anim-scan-beam 2s ease-in-out infinite alternate; }
 @keyframes anim-scan-beam { from { transform: translateX(0); } to { transform: translateX(24px); } }
+.anim-sketch { stroke-dasharray: 110; stroke-dashoffset: 0; }
+.anim-paint { transform-box: fill-box; transform-origin: 0% 50%; }
+.anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-sketch { animation: anim-sketch 3s ease-in-out infinite; }
+.anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-paint { animation: anim-paint 3s ease-in-out infinite; }
+@keyframes anim-sketch { 0%, 5% { stroke-dashoffset: 110; } 50%, 100% { stroke-dashoffset: 0; } }
+@keyframes anim-paint { 0%, 50% { transform: scaleX(0); } 85%, 100% { transform: scaleX(1); } }
 /* Code build's split screen (CodeChat.tsx): the conversation on the left, the 3D view on the right;
    one above the other on a narrow screen. Colours come from the glass palette, so it follows the
    interface theme. */

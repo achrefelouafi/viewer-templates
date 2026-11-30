@@ -3,6 +3,7 @@ import {
   type BuildElement, type BuildPhase, type BuildRoom, type BuildSet, distanceToOutline, insideOutline,
 } from './elements'
 import type { PaperPlan } from './paper'
+import { pieceWire, RUN_SEGMENTS } from './sketch'
 
 /**
  * The animation templates. Each one turns the build into a timeline: for every piece, when it
@@ -135,6 +136,19 @@ export type ScanPlan = {
   end: number
 }
 
+/** Sketchbook's drawing: every line of the house's wireframe, and when each is drawn. */
+export type SketchPlan = {
+  /** Line segments, two points (six numbers) each, at rest. */
+  vertices: Float32Array
+  /** Per point: where its segment starts (a segment's far end runs out from there as it is drawn). */
+  origins: Float32Array
+  /** Per point: when its segment starts and finishes drawing, and when its piece has filled in (the ink fades then). */
+  times: Float32Array
+  start: number
+  /** Every line gone by then. */
+  inkEnd: number
+}
+
 /** A point a cursor passes through, and when. */
 export type CursorKey = { time: number; x: number; y: number; z: number }
 
@@ -172,13 +186,14 @@ export type Timeline = {
   board?: BoardPlan
   code?: CodePlan
   scan?: ScanPlan
+  sketch?: SketchPlan
   /** The camera turns this many radians over the whole timeline when the cinematic camera is on. */
   orbit: number
 }
 
 export type TemplateId =
   | 'blueprint' | 'timelapse' | 'skydrop' | 'magnetic' | 'ripple' | 'tornado' | 'popup' | 'rooms' | 'agents'
-  | 'kit' | 'code' | 'scan'
+  | 'kit' | 'code' | 'scan' | 'sketch'
 
 /** What the person chose for a template, besides the template itself. */
 export type BuildOptions = {
@@ -196,6 +211,11 @@ export type AnimationTemplate = {
   accent: string
   /** The scene's look while it plays: 'noir' is the Home Assistant viewer's wireframe (`NoirLook.tsx`). */
   look?: 'noir'
+  /**
+   * How a Noir template goes back to the viewer's own look at the end: a fade (the default), or
+   * 'paint', brush strokes painting the rendered view over the wireframe (`paint.ts`).
+   */
+  outro?: 'paint'
   build: (set: BuildSet, options?: BuildOptions) => Timeline
 }
 
@@ -1225,8 +1245,127 @@ const scan: AnimationTemplate = {
   },
 }
 
+// ---------------------------------------------------------------------------------------------
+// 13. Sketchbook: in the Noir look, the house is drawn as its wireframe, line by line. Piece by
+//     piece in the build order, each piece's real edges are joined end to end as a hand would and
+//     every line grows out from its start; a few pieces are on the go at once. As each piece's
+//     drawing is finished its frosted body fills in behind the ink, and the ink cools into the
+//     Noir edges. Once the whole house is drawn, brush strokes paint the rendered view over the
+//     sketch (`outro: 'paint'`).
+
+const sketchbook: AnimationTemplate = {
+  id: 'sketch',
+  name: 'Sketchbook',
+  tagline: 'The house is drawn as a wireframe, line by line, then painted into the rendered view.',
+  accent: '#e0a526',
+  look: 'noir',
+  outro: 'paint',
+  build(set) {
+    const tracks = new Map<string, Track>()
+    const vertices: number[] = []
+    const origins: number[] = []
+    const times: number[] = []
+
+    // In the build order; within a group, the piece nearest the last one next, as a hand would.
+    const ranked = [...set.elements].sort((a, b) => byRank(a, b) || a.seed - b.seed)
+    const order: BuildElement[] = []
+    const at = new THREE.Vector3(set.center.x, set.groundY, set.center.z)
+    for (let i = 0; i < ranked.length;) {
+      const rank = buildRank(ranked[i]!)
+      const pool: BuildElement[] = []
+      while (i < ranked.length && buildRank(ranked[i]!) === rank) pool.push(ranked[i++]!)
+      while (pool.length > 0) {
+        let pick = 0
+        let best = Infinity
+        pool.forEach((e, k) => {
+          const d = Math.hypot(e.center.x - at.x, e.box.min.y - at.y, e.center.z - at.z)
+          if (d < best) {
+            best = d
+            pick = k
+          }
+        })
+        const e = pool.splice(pick, 1)[0]!
+        order.push(e)
+        at.set(e.center.x, e.box.min.y, e.center.z)
+      }
+    }
+
+    // Each piece's lines, and how long it takes to draw: more line, longer, but not in proportion.
+    const wires = order.map((e) => pieceWire(e))
+    let budget = RUN_SEGMENTS
+    const lengths = wires.map((runs) => {
+      let length = 0
+      for (const run of runs) for (let i = 3; i < run.length; i += 3) {
+        length += Math.hypot(run[i]! - run[i - 3]!, run[i + 1]! - run[i - 2]!, run[i + 2]! - run[i - 1]!)
+      }
+      return length
+    })
+    const weights = lengths.map((l) => Math.sqrt(l) + 0.6)
+    const total = weights.reduce((sum, w) => sum + w, 0)
+    // About 30 s of drawing at most, however big the house.
+    const drawing = THREE.MathUtils.clamp(order.length * 0.55, 6, 30)
+    const start = 0.9
+    // A piece starts once the one before it is half drawn, so a few are on the go at once.
+    const OVERLAP = 0.5
+    let t = start
+    let end = start
+    order.forEach((e, index) => {
+      const runs = wires[index]!
+      const span = (drawing * weights[index]!) / total / OVERLAP
+      const from = t
+      t += span * OVERLAP
+      const segmentsFrom = times.length
+      // The time goes to each line by its length, with a beat between lines that don't touch.
+      const gap = 0.12 * Math.max(0.02, lengths[index]!) / Math.max(1, runs.length)
+      const share = span / Math.max(1e-3, lengths[index]! + gap * runs.length)
+      let u = from
+      for (const run of runs) {
+        u += gap * share
+        for (let i = 3; i < run.length && budget > 0; i += 3, budget--) {
+          const ax = run[i - 3]!
+          const ay = run[i - 2]!
+          const az = run[i - 1]!
+          const bx = run[i]!
+          const by = run[i + 1]!
+          const bz = run[i + 2]!
+          const done = u + Math.hypot(bx - ax, by - ay, bz - az) * share
+          vertices.push(ax, ay, az, bx, by, bz)
+          origins.push(ax, ay, az, ax, ay, az)
+          times.push(u, done, 0, u, done, 0)
+          u = done
+        }
+      }
+      // Drawn: the frosted body fills in behind the ink, and the ink fades into the Noir edges.
+      const fill = Math.max(from + span * 0.85, u - 0.1)
+      tracks.set(e.id, {
+        start: fill,
+        duration: e.phase === 'openings' || e.phase === 'items' ? 0.4 : 0.5,
+        motion: e.phase === 'ground' || e.phase === 'ceilings' ? { kind: 'spread' } : { kind: 'rise', inOut: true },
+      })
+      for (let i = segmentsFrom + 2; i < times.length; i += 3) times[i] = fill + 0.35
+      end = Math.max(end, fill + 0.6, u)
+    })
+
+    return {
+      tracks,
+      // A beat on the finished drawing before it is painted.
+      duration: end + 1,
+      orbit: Math.PI * 0.4,
+      // The Noir look throughout, never developed: the painting at the end brings the colour.
+      noir: { papers: [], develop: [], rest: [1e6, 1e6 + 1] },
+      sketch: {
+        vertices: new Float32Array(vertices),
+        origins: new Float32Array(origins),
+        times: new Float32Array(times),
+        start,
+        inkEnd: end + 1.5,
+      },
+    }
+  },
+}
+
 export const TEMPLATES: readonly AnimationTemplate[] = [
-  blueprint, timelapse, skydrop, magnetic, ripple, tornado, popup, rooms, agents, kit, code, scan,
+  blueprint, timelapse, skydrop, magnetic, ripple, tornado, popup, rooms, agents, kit, code, scan, sketchbook,
 ]
 
 

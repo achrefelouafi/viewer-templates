@@ -122,6 +122,13 @@ function TemplateGlyph({ id, accent }: { id: TemplateId; accent: string }) {
           <path {...common} className="anim-scan-beam" d="M8 3 V26" />
         </svg>
       )
+    case 'sketch':
+      return (
+        <svg aria-hidden className="anim-glyph" viewBox="0 0 40 28">
+          <path className="anim-paint" d="M4 15 C12 12 22 18 36 13 L36 22 C24 26 14 20 4 24 Z" fill={accent} opacity="0.3" />
+          <path {...common} className="anim-sketch" d="M7 24 L7 12 L20 4 L33 12 L33 24 Z M16 24 L16 17 L22 17 L22 24" />
+        </svg>
+      )
     case 'ripple':
       return (
         <svg aria-hidden className="anim-glyph" viewBox="0 0 40 28">

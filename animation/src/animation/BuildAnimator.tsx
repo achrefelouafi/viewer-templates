@@ -7,6 +7,8 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { CrewOverlay } from './crew'
 import { KitBoard, ScanCloud } from './showpieces'
+import { SnapshotTaker } from './paint'
+import { SketchOverlay } from './sketch'
 import { BlueprintLines, DustPool, GroundWaves, RoomFloors } from './effects'
 import { type BuildElement, type BuildSet, collectBuild } from './elements'
 import { clearFloorInk, floorInk, setFloorInk } from './ink'
@@ -53,6 +55,8 @@ type Run = {
   /** Model kit's sheet, Scan's point cloud. */
   board: KitBoard | null
   scan: ScanCloud | null
+  /** Sketchbook's wireframe, drawn line by line. */
+  sketch: SketchOverlay | null
   /** The Noir look's paper plans, one per floor. */
   papers: PaperSheet[]
   /** Slabs that build room by room: the tiles, and the slab hidden until they are down. */
@@ -136,6 +140,7 @@ function restore(run: Run) {
   run.crew?.dispose()
   run.board?.dispose()
   run.scan?.dispose()
+  run.sketch?.dispose()
   for (const floors of run.floors.values()) floors.dispose()
   for (const paper of run.papers) paper.dispose()
   if (run.timeline.noir) clearFloorInk()
@@ -187,6 +192,8 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   // Sampled from the pieces at rest, before any of them moves.
   const scan = timeline.scan ? new ScanCloud(set.elements, timeline.scan) : null
   if (scan) scene.add(scan.group)
+  const sketch = timeline.sketch ? new SketchOverlay(timeline.sketch) : null
+  if (sketch) scene.add(sketch.group)
 
   // A slab that spreads in grows room by room, each from its own room's centre.
   const floors = new Map<string, RoomFloors>()
@@ -230,7 +237,7 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   }
 
   return {
-    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, board, scan, papers, floors,
+    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, board, scan, sketch, papers, floors,
     cameraKey: -1, caption: null,
     time: 0, clock: 0, cameraTaken: false,
   }
@@ -393,6 +400,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     run.crew?.update(run.time)
     run.board?.update(run.time)
     run.scan?.update(run.time)
+    run.sketch?.update(run.time)
     if (store.cinematic && controls) {
       if (run.timeline.cameraKeys) updateCamera(run, controls, true)
       else frameBuild(controls, run.set, FRAMING_SPREAD[store.template] ?? 0.15)
@@ -609,6 +617,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     run.crew?.update(run.time)
     run.board?.update(run.time)
     run.scan?.update(run.time)
+    run.sketch?.update(run.time)
 
     if (state.status === 'playing' && state.cinematic && !run.cameraTaken && controls) {
       controls.rotate((run.timeline.orbit / run.timeline.duration) * dt * state.speed, 0, false)
@@ -630,6 +639,8 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
       <Precompiler ready={ready} source={source} />
       {/* Renders a build to a video, frame by frame, when the Render dialog asks. */}
       <FrameRecorder />
+      {/* Keeps the last frame as a picture for a template that paints its way out (Sketchbook). */}
+      <SnapshotTaker />
       {noir && <NoirLook source={source} />}
     </>
   )

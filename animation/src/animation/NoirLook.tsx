@@ -7,13 +7,15 @@ import * as THREE from 'three'
 import { length, mix, mrt, output, positionLocal, screenSize, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
 import { LineBasicNodeMaterial, MeshStandardNodeMaterial, type Node, type NodeBuilder, type NodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { colourMaterial, notColoured } from './ink'
+import { NOIR_BACKDROP_CSS } from './paint'
 import { notWarmup, type WarmItem, Warmup } from './warmup'
 
 /**
  * The Blueprint build's look, ported from the Home Assistant viewer's `HomeNoir` (itself the
  * guided tour's `TourNoir`): a wireframe the way the Pascal Noir editor draws it. Frosted walls with
  * bright edges where the eye reads an outline (coplanar triangles merged, so no stray diagonals),
- * pale ghosts for the furniture, on a near-black ground lit grey in the middle of the screen.
+ * pale ghosts for the furniture. No ground: the site's ground and Pascal's backdrop are left out, and
+ * the building stands on a radial gradient behind the see-through canvas (`NOIR_BACKDROP_CSS`).
  * Furniture, doors, windows and floors come into their own colours as their floor develops
  * (`ink.ts`): colour copies of the viewer's own materials draw there while the wireframe steps aside.
  *
@@ -766,6 +768,11 @@ export function prepareEdges(geometry: THREE.BufferGeometry) {
   edgeLines(geometry, EDGE_THRESHOLD_DEG)
 }
 
+/** A geometry's edge segments as the wireframe draws them (local space, two points each): Sketchbook's pen traces them. */
+export function edgeSegments(geometry: THREE.BufferGeometry): Float32Array {
+  return edgeLines(geometry, EDGE_THRESHOLD_DEG)
+}
+
 /** three's drawing pipeline, as far as this touches it: which objects a render skips. */
 type CullingPipeline = { isCulled?: (object: THREE.Object3D, camera: THREE.Camera) => boolean }
 
@@ -846,13 +853,22 @@ export function NoirLook({ source }: { source: ViewerSource }) {
   useLayoutEffect(() => {
     const appearance = noirAppearance()
     const before = useViewer.getState()
-    const saved = { edges: before.edges, shadows: before.shadows, textures: before.textures, showGrid: before.showGrid }
-    // As the Home Assistant viewer: no grid over the ground (the viewer also turns its daylight off).
-    const apply = () => useViewer.setState({ edges: 'soft', shadows: true, textures: true, showGrid: false, sceneAppearance: appearance as never })
+    const saved = {
+      edges: before.edges, shadows: before.shadows, textures: before.textures, showGrid: before.showGrid,
+      transparentBackground: before.transparentBackground,
+    }
+    // As the Home Assistant viewer: no grid (the viewer also turns its daylight off). The canvas is
+    // see-through, so the radial backdrop behind it shows instead of Pascal's endless ground.
+    const apply = () => useViewer.setState({
+      edges: 'soft', shadows: true, textures: true, showGrid: false, transparentBackground: true, sceneAppearance: appearance as never,
+    })
     apply()
     const unsubscribe = useViewer.subscribe((state) => {
-      if (state.sceneAppearance !== (appearance as never) || !state.textures || state.showGrid) apply()
+      if (state.sceneAppearance !== (appearance as never) || !state.textures || state.showGrid || !state.transparentBackground) apply()
     })
+    const canvas = gl.domElement as HTMLCanvasElement
+    const backdrop = canvas.style.backgroundImage
+    canvas.style.backgroundImage = NOIR_BACKDROP_CSS
     const leave = () => useViewer.setState({ textures: saved.textures })
     window.addEventListener('pagehide', leave)
     window.addEventListener('pageshow', apply)
@@ -860,7 +876,11 @@ export function NoirLook({ source }: { source: ViewerSource }) {
       unsubscribe()
       window.removeEventListener('pagehide', leave)
       window.removeEventListener('pageshow', apply)
-      useViewer.setState({ edges: saved.edges, shadows: saved.shadows, textures: saved.textures, showGrid: saved.showGrid })
+      canvas.style.backgroundImage = backdrop
+      useViewer.setState({
+        edges: saved.edges, shadows: saved.shadows, textures: saved.textures, showGrid: saved.showGrid,
+        transparentBackground: saved.transparentBackground,
+      })
       useViewer.getState().showSceneTheme(useViewer.getState().previewSceneTheme)
     }
   }, [])
@@ -898,7 +918,13 @@ export function NoirLook({ source }: { source: ViewerSource }) {
           obj.visible = false
         }
         const ground = obj as THREE.Mesh
-        if (ground.isMesh && obj.userData?.[SITE_GROUND] !== 'veil' && !meshes.has(ground)) {
+        // The site's ground is left out of the look (the backdrop stands in for it); a veil too.
+        if (ground.isMesh && obj.userData?.[SITE_GROUND] === 'veil') {
+          if (!hidden.has(obj)) hidden.set(obj, obj.visible)
+          obj.visible = false
+          return
+        }
+        if (ground.isMesh && !meshes.has(ground)) {
           const saved: MeshStash = {
             material: ground.material,
             castShadow: ground.castShadow,
@@ -908,7 +934,7 @@ export function NoirLook({ source }: { source: ViewerSource }) {
             edge: null,
           }
           meshes.set(ground, saved)
-          pinMaterial(ground, k.ground, saved)
+          pinMaterial(ground, k.none, saved)
         }
         return
       }

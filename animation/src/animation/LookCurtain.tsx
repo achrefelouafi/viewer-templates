@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { useNoirWanted } from './BuildAnimator'
+import { NOIR_BACKDROP_CSS, PaintWipe, takeSnapshot } from './paint'
 import { useRendering } from './render'
 import { useAnimationStore } from './store'
+import { templateById } from './templates'
 
 /**
  * The transition between the viewer's own look and a template's (Blueprint's Noir). The scene can't
@@ -11,6 +13,10 @@ import { useAnimationStore } from './store'
  * building instead, so the house dissolves into the background. Either way the look switches
  * while covered (the new shaders build unseen) and the curtain fades away. Plain CSS over the
  * canvas: it costs the 3D nothing.
+ *
+ * A template that ends in a painting (`outro: 'paint'`, Sketchbook) goes back differently: its last
+ * frame is kept as a picture over the stage, the look switches under it, and brush strokes rub the
+ * picture away onto the rendered view (`paint.ts`).
  */
 
 const COVER_MS = 420
@@ -33,6 +39,8 @@ const BACK_SMOOTH_FRAMES = 12
 const BACK_MAX_MS = 3000
 /** A frame slower than this is the scene still building (shaders, the sky). */
 const STALL_MS = 45
+/** How long the painting back onto the rendered view takes. */
+const PAINT_MS = 2800
 
 /** Calls `done` once the page has drawn smoothly for a while after the look switched back. */
 function whenSettled(alive: () => boolean, done: () => void) {
@@ -61,6 +69,9 @@ export function LookCurtain() {
   // Into the template's look the curtain is a growing circle; back out, a plain fade.
   const [fade, setFade] = useState(false)
   const token = useRef(0)
+  // The painting's picture of the last Noir frame, while it is on the stage.
+  const [picture, setPicture] = useState<HTMLCanvasElement | null>(null)
+  const holder = useRef<HTMLDivElement>(null)
   // A render switches the look itself, with no curtain (the video starts in the template's look).
   const rendering = useRendering()
 
@@ -68,16 +79,50 @@ export function LookCurtain() {
     if (rendering) {
       token.current++
       setPhase('open')
+      setPicture(null)
       return
     }
     if (wanted === applied) return
     const mine = ++token.current
+    setPicture(null)
     if (reducedMotion()) {
       useAnimationStore.setState({ appliedLook: wanted })
       return
     }
     const later = (ms: number, run: () => void) => window.setTimeout(() => token.current === mine && run(), ms)
     const fading = wanted === 'default'
+    if (fading && templateById(useAnimationStore.getState().template).outro === 'paint') {
+      setFade(false)
+      void takeSnapshot().then((shot) => {
+        if (token.current !== mine) return
+        if (!shot) {
+          useAnimationStore.setState({ appliedLook: wanted })
+          return
+        }
+        // The picture covers the stage at once, looking just like it; the look switches under it.
+        setPicture(shot)
+        setPhase('closed')
+        useAnimationStore.setState({ appliedLook: wanted })
+        whenSettled(() => token.current === mine, () => {
+          setPhase('opening')
+          const wipe = new PaintWipe(shot.width / Math.max(1, shot.height))
+          const context = shot.getContext('2d')
+          const began = performance.now()
+          const frame = (now: number) => {
+            if (token.current !== mine) return
+            const k = Math.min(1, (now - began) / PAINT_MS)
+            if (context) wipe.paint(context, k)
+            if (k < 1) requestAnimationFrame(frame)
+            else {
+              setPhase('open')
+              setPicture(null)
+            }
+          }
+          requestAnimationFrame(frame)
+        })
+      })
+      return
+    }
     setFade(fading)
     setPhase('closing')
     later(fading ? FADE_COVER_MS : COVER_MS, () => {
@@ -95,6 +140,7 @@ export function LookCurtain() {
   }, [wanted, applied, rendering])
 
   if (phase === 'open') return null
+  if (picture) return <PaintedPicture holder={holder} picture={picture} />
   const covered = phase === 'closed' || phase === 'opening'
   return (
     <div
@@ -102,7 +148,7 @@ export function LookCurtain() {
       className="pointer-events-none absolute inset-0"
       style={{
         zIndex: 5,
-        background: 'radial-gradient(circle at 50% 50%, #3a3e44 0%, #16181b 45%, #08090a 85%)',
+        background: NOIR_BACKDROP_CSS,
         clipPath: fade || covered || phase === 'closing' ? undefined : 'circle(0% at 50% 50%)',
         animation: phase === 'closing'
           ? fade
@@ -120,4 +166,16 @@ export function LookCurtain() {
       `}</style>
     </div>
   )
+}
+
+/** The last Noir frame over the stage, while brush strokes rub it away. */
+function PaintedPicture({ picture, holder }: { picture: HTMLCanvasElement; holder: RefObject<HTMLDivElement | null> }) {
+  useEffect(() => {
+    const host = holder.current
+    if (!host) return
+    picture.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block'
+    host.appendChild(picture)
+    return () => picture.remove()
+  }, [picture, holder])
+  return <div aria-hidden className="pointer-events-none absolute inset-0" ref={holder} style={{ zIndex: 5 }} />
 }

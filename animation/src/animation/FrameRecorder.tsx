@@ -10,6 +10,7 @@ import {
 import { useEffect } from 'react'
 import { startedRunId } from './BuildAnimator'
 import { isRendering, renderClock, type RenderJob, renderPreview, useRenderStore } from './render'
+import { drawNoirBackdrop, PaintWipe } from './paint'
 import { useAnimationStore } from './store'
 import { templateById } from './templates'
 
@@ -30,6 +31,8 @@ const HOLD_SECONDS = 1.5
 /** A Noir build (Blueprint): seconds held in the Noir look, then the cross-fade back to daylight. */
 const NOIR_HOLD_SECONDS = 0.8
 const CROSSFADE_SECONDS = 1.2
+/** Sketchbook's painting from the wireframe onto the rendered view (`paint.ts`). */
+const PAINT_SECONDS = 2.8
 /** Frames drawn and thrown away before the first one is kept: the new size and look build their shaders. */
 const WARMUP_FRAMES = 24
 
@@ -181,7 +184,7 @@ async function record(job: RenderJob, get: R3FGet) {
     const noir = template.look === 'noir'
     const seconds = (s: number) => Math.ceil(s * job.fps)
     // An estimate for the progress bar: the build runs until it says it has finished, however long that is.
-    const outro = noir ? NOIR_HOLD_SECONDS + CROSSFADE_SECONDS + HOLD_SECONDS : HOLD_SECONDS
+    const outro = noir ? NOIR_HOLD_SECONDS + (template.outro === 'paint' ? PAINT_SECONDS : CROSSFADE_SECONDS) + HOLD_SECONDS : HOLD_SECONDS
     let total = Math.max(1, seconds(anim.getState().duration / speed + outro))
     renderStore.setState({ phase: 'rendering', frame: 0, total })
 
@@ -199,8 +202,12 @@ async function record(job: RenderJob, get: R3FGet) {
         step(dt)
         // Copied out in the task it was drawn in.
         ctx.globalAlpha = 1
-        ctx.fillStyle = background
-        ctx.fillRect(0, 0, width, height)
+        // The Noir look's canvas is see-through: its backdrop is drawn under it.
+        if (anim.getState().appliedLook === 'noir') drawNoirBackdrop(ctx, width, height)
+        else {
+          ctx.fillStyle = background
+          ctx.fillRect(0, 0, width, height)
+        }
         ctx.drawImage(glCanvas, 0, 0, width, height)
         drawCaption(ctx, width, height, anim.getState().time)
         if (fadeFrom && fadeAlpha > 0) {
@@ -246,10 +253,21 @@ async function record(job: RenderJob, get: R3FGet) {
           await gpuIdle(gl)
           await nextTask()
         }
-        const fade = Math.max(1, seconds(CROSSFADE_SECONDS))
-        for (let i = 1; i <= fade; i++) {
-          const k = i / fade
-          await emit(step1, last, 1 - k * k * (3 - 2 * k))
+        if (template.outro === 'paint') {
+          // Painted over: brush strokes rub the last Noir frame away onto the rendered view.
+          const wipe = new PaintWipe(width / Math.max(1, height))
+          const context = last.getContext('2d')
+          const strokes = Math.max(1, seconds(PAINT_SECONDS))
+          for (let i = 1; i <= strokes; i++) {
+            if (context) wipe.paint(context, i / strokes)
+            await emit(step1, last, 1)
+          }
+        } else {
+          const fade = Math.max(1, seconds(CROSSFADE_SECONDS))
+          for (let i = 1; i <= fade; i++) {
+            const k = i / fade
+            await emit(step1, last, 1 - k * k * (3 - 2 * k))
+          }
         }
       }
       for (let i = 0; i < seconds(HOLD_SECONDS); i++) await emit(step1)

@@ -23,7 +23,7 @@ read it before changing how projects are read.
 | `src/useProjectScene.ts` | Loading flow: access, scene read, bake download into a blob URL, runtime preparation, credential renewal, optional bake polling. |
 | `src/viewer/ProjectViewer.tsx` | The assembly. Keep it shaped like the hosted viewer's tree; it adds `BuildAnimator` in the canvas and mounts `HudShell` and `AnimationCaption` over it. It mounts no selection manager, `ViewerRooms` or `ViewerHoverLabel` (the bake gets no `onPick`): nothing in the 3D scene highlights or selects under the pointer. |
 | `src/hud/` | Custom Light & Airy HUD over Pascal's stores and selection helpers: `HudShell.tsx` composes `NavigatorRail.tsx` (left collapsible project + building-section floor navigator), `ModeDock.tsx` (bottom-centre: the `ViewMenu.tsx` 3D/2D/Split menu, shown in every stage mode, then the Orbit/Animate switch, 3D only (no walk, drone or camera menu: this is an animation viewer, and the other viewers have those)), `Inspector.tsx` (right Scene/Look/Light settings drawer; Scene has no Levels or Walls modes, the house always shows stacked with Pascal's default walls) and `AnimationStudio.tsx` (the build animations, a panel of their own docked on the right, opened by the dock's Animate; Settings and Animations share the right edge, one at a time). `theme.ts` holds the interface theme (System, Light or Dark, saved in `localStorage`, set from Settings › Look); it sets `dark` and `data-hud-theme` on `<html>` and never touches the 3D scene. |
-| `src/animation/` | Build animations: `elements.ts` measures the pieces, `templates.ts` plans the twelve timelines, `poses.ts` poses a piece at a moment, `effects.ts` draws dust, blueprint lines, ground waves and room floors, `crew.ts` the Agents template's cursors and the boxes they draw, `showpieces.ts` the Model kit's sheet and Scan's point cloud, `CodeChat.tsx` Code build's split-screen conversation, `BuildAnimator.tsx` plays a run, `AnimationsTab.tsx` provides `AnimationsPanel` (mounted in `src/hud/AnimationStudio.tsx`) and `useAnimationLifecycle`, `AnimationCaption.tsx` the title cards, `store.ts` joins them. |
+| `src/animation/` | Build animations: `elements.ts` measures the pieces, `templates.ts` plans the thirteen timelines, `poses.ts` poses a piece at a moment, `effects.ts` draws dust, blueprint lines, ground waves and room floors, `crew.ts` the Agents template's cursors and the boxes they draw, `showpieces.ts` the Model kit's sheet and Scan's point cloud, `sketch.ts` the Sketchbook's wireframe drawn line by line, `paint.ts` its painted finale (and the last-frame snapshot it paints over), `CodeChat.tsx` Code build's split-screen conversation, `BuildAnimator.tsx` plays a run, `AnimationsTab.tsx` provides `AnimationsPanel` (mounted in `src/hud/AnimationStudio.tsx`) and `useAnimationLifecycle`, `AnimationCaption.tsx` the title cards, `store.ts` joins them. |
 | `src/viewer/screens.tsx`, `ErrorBoundary.tsx` | Status and Sign in with Pascal screens, the crash fallback. |
 | `src/runtime/bootstrap.ts` | `prepareSceneRuntime`: built-in nodes, viewer config (assets, sounds, icons, local decoders), read-only lease, library materials, artifact store, plugins. |
 | `src/runtime/plugins.ts` | The plugin allowlist, install-state rules and the unknown-kind warning. |
@@ -203,8 +203,11 @@ rules are in [listing's AGENTS.md](../listing/AGENTS.md#sign-in-with-pascal). In
   the store's `zoomRange` (against the current framing's fit distance) and `tiltRange`, which size the
   Zoom and Tilt sliders and clamp the cinematic drag and wheel. Don't cap the camera to the sliders.
 - **Blueprint plays in the Noir look** (`look: 'noir'`): `NoirLook.tsx` is the Home Assistant
-  viewer's `HomeNoir` wireframe (frosted walls, edges with coplanar seams merged, grey-glow ground),
-  and the viewer turns Pascal's daylight off while it is on (`useNoirActive`). Each floor gets a
+  viewer's `HomeNoir` wireframe (frosted walls, edges with coplanar seams merged), and the viewer
+  turns Pascal's daylight off while it is on (`useNoirActive`). It has no ground: the site's ground
+  draws nothing, Pascal's `transparentBackground` is on (no endless ground or backdrop, and no
+  temporal AA), and a radial gradient (`NOIR_BACKDROP_CSS` in `paint.ts`) sits behind the canvas as
+  CSS; the curtain, the painting's snapshot and a video's frames draw the same one. Each floor gets a
   `PaperSheet` (`paper.tsx`) printed with that floor's plan from Pascal's own `def.floorplan`
   geometry and named as the navigator names it (the ground floor's is kept 2 cm over the site's
   ground under it, terrain included, by `groundTopUnder`; the paper is pulled forward in depth and
@@ -214,6 +217,13 @@ rules are in [listing's AGENTS.md](../listing/AGENTS.md#sign-in-with-pascal). In
   over the finished building on the way out, held shut until Pascal's daylight has redrawn
   smoothly (`whenSettled`) and then faded off; `appliedLook` in the store follows what the build
   wants once covered), and a finished build holds a beat, then switches back and is put back.
+- **Sketchbook plays in the Noir look too, and paints its way out** (`outro: 'paint'`): `sketch.ts`
+  draws each piece's real Noir edges (`edgeSegments`), joined end to end, every line growing from
+  its start (one static line set; a segment's start, draw window and fade time are attributes).
+  The look never develops; at the end `LookCurtain` keeps the last Noir frame as a picture
+  (`takeSnapshot`, taken by `SnapshotTaker` right after Pascal's render, the only moment a WebGPU
+  canvas can be read), switches the look under it and rubs it away with brush strokes
+  (`PaintWipe`). `FrameRecorder` paints the same strokes over its last Noir frame in a video.
 - **Heavy animations are prepared ahead** (`Precompiler.tsx`, mounted by `BuildAnimator`): a moment
   after the project appears, in slices of a few milliseconds a frame, it draws Blueprint's floor
   plans into textures and works out the wireframe's edges. Noir's shaders depend on its lights, so
