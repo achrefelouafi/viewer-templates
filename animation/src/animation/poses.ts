@@ -36,8 +36,6 @@ const easeInQuad = (t: number) => t * t
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
 /** GSAP's back.out: goes `s` past the end and comes back. */
 const backOut = (t: number, s = 1.70158) => 1 + (s + 1) * (t - 1) ** 3 + s * (t - 1) ** 2
-const elasticOut = (t: number) =>
-  t <= 0 ? 0 : t >= 1 ? 1 : 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1
 
 /** Share of a drop spent falling; the rest is the landing. */
 export const DROP_FALL = 0.62
@@ -180,8 +178,36 @@ export function poseAt(element: BuildElement, track: Track | undefined, time: nu
     }
     case 'ripple': {
       basePivot(element, pose.pivot)
-      pose.scale.setScalar(Math.max(MIN, elasticOut(u)))
-      pose.offset.y = Math.sin(clamp01(u * 1.8) * Math.PI) * motion.bump * (1 - u)
+      const seconds = u * track.duration
+      const k = clamp01(seconds / motion.settle)
+      // Tall pieces lean less, so a wall's top never swings far.
+      const leanScale = 0.16 / Math.max(1, element.size.y / 1.2)
+      let lean = 0
+      if (k < 1) {
+        // Up out of the floor on a damped spring: past full height, under it, and settled.
+        const rise = 1 - Math.exp(-6.5 * k) * Math.cos(3.4 * Math.PI * k)
+        const up = Math.max(MIN, rise * (0.35 + 0.65 * easeOutCubic(clamp01(k * 3))))
+        // Wider while squat, narrower while stretched: it keeps its body as it springs.
+        const across = Math.min(1.25, Math.max(0.88, 1 + (1 - up) * 0.22))
+        pose.scale.set(across, up, across)
+        // The crest heaves it up as it passes, then lets it down.
+        pose.offset.y = Math.sin(clamp01(k * 2.2) * Math.PI) * motion.bump * (1 - k) ** 2
+        // Leans away from the wave as the crest goes under it, and rocks back to upright.
+        lean = leanScale * Math.exp(-4.5 * k) * Math.sin(2.6 * Math.PI * k)
+      }
+      // Each later wave that passes heaves it again, a little, and rocks it.
+      for (const at of motion.echoes) {
+        const e = (seconds - at) / motion.echo
+        if (e <= 0 || e >= 1) continue
+        const swell = Math.sin(e * Math.PI) * (1 - e)
+        pose.offset.y += swell * Math.min(0.14, motion.bump * 0.4)
+        pose.scale.y *= 1 + swell * 0.04
+        lean += leanScale * 0.5 * Math.exp(-3 * e) * Math.sin(2 * Math.PI * e)
+      }
+      if (lean !== 0 && (motion.dirX !== 0 || motion.dirZ !== 0)) {
+        // About up × heading, which tips the top towards the heading.
+        pose.rotation.setFromAxisAngle(_axis.set(motion.dirZ, 0, -motion.dirX), lean)
+      }
       break
     }
     case 'vortex': {

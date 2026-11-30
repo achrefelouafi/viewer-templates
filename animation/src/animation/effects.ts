@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { cos, exp, float, length, mix, positionGeometry, smoothstep, step, uniform } from 'three/tsl'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import type { BuildElement, BuildRoom } from './elements'
 import type { LinePlan, WavePlan } from './templates'
@@ -226,45 +227,63 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3
 // ---------------------------------------------------------------------------------------------
 // Ground waves
 
+/**
+ * One wave is one disc on the ground drawn by a shader: a bright crest at the front, a train of
+ * wavelets trailing behind it that die away, and a faint wash of colour where it has been. Widths
+ * are in metres, so the crest stays a crisp line however far it has spread; it thins and fades as
+ * it goes. Each wave also sets off with a splash at the origin: a quick bright ring and a flash.
+ */
 export class GroundWaves {
   readonly group = new THREE.Group()
-  private readonly rings: Array<{ mesh: THREE.Mesh; material: MeshBasicNodeMaterial; start: number; speed: number; reach: number; width: number }> = []
+  private readonly waves: Array<{
+    mesh: THREE.Mesh
+    material: MeshBasicNodeMaterial
+    front: { value: number }
+    life: { value: number }
+    start: number
+    speed: number
+    reach: number
+  }> = []
   private readonly geometries: THREE.BufferGeometry[] = []
 
   constructor(plan: WavePlan) {
     this.group.name = 'animation-waves'
-    this.group.position.copy(plan.origin)
-    this.group.position.y += 0.03
     for (const wave of plan.waves) {
-      // A bright crest and a soft wake behind it.
-      for (const [inner, opacity, width] of [[0.94, 0.9, 1], [0.7, 0.28, 1.6]] as const) {
-        const geometry = new THREE.RingGeometry(inner, 1, 160, 1)
-        // RingGeometry faces +z; lay it on the ground facing up.
-        geometry.rotateX(-Math.PI / 2)
-        this.geometries.push(geometry)
-        const material = new MeshBasicNodeMaterial({ color: wave.color, transparent: true, opacity, depthWrite: false })
-        material.userData.baseOpacity = opacity
-        const mesh = new THREE.Mesh(geometry, material)
-        mesh.raycast = NO_RAYCAST
-        mesh.renderOrder = 3
-        mesh.frustumCulled = false
-        this.group.add(mesh)
-        this.rings.push({ mesh, material, start: wave.start, speed: wave.speed, reach: wave.reach, width })
-      }
+      // The disc reaches past the crest's furthest point, so the crest never meets its edge.
+      const geometry = new THREE.CircleGeometry(wave.reach + 1, 192)
+      // CircleGeometry faces +z; lay it on the ground facing up (its xz is then metres on the ground).
+      geometry.rotateX(-Math.PI / 2)
+      this.geometries.push(geometry)
+      const front = uniform(0)
+      const life = uniform(0)
+      const material = new MeshBasicNodeMaterial({ color: wave.color, transparent: true, depthWrite: false })
+      material.opacityNode = waveAlpha(front, life)
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.raycast = NO_RAYCAST
+      mesh.renderOrder = 3
+      mesh.frustumCulled = false
+      mesh.visible = false
+      // On its own floor, just above the slab, centred on where the wave sets off.
+      mesh.position.copy(wave.origin)
+      mesh.position.y += 0.03
+      this.group.add(mesh)
+      this.waves.push({ mesh, material, front, life, start: wave.start, speed: wave.speed, reach: wave.reach })
     }
   }
 
   update(time: number) {
     let any = false
-    for (const ring of this.rings) {
-      const radius = (time - ring.start) * ring.speed
-      const on = radius > 0.05 && radius < ring.reach
-      ring.mesh.visible = on
+    for (const wave of this.waves) {
+      const age = time - wave.start
+      // At the speed the template times the pieces by, so they rise just as the crest passes.
+      const radius = Math.max(0, age * wave.speed)
+      // Visible until the wake behind the crest has passed the reach and died away.
+      const on = age > 0 && radius < wave.reach + WAKE_LENGTH
+      wave.mesh.visible = on
       if (!on) continue
       any = true
-      const life = radius / ring.reach
-      ring.mesh.scale.setScalar(radius)
-      ring.material.opacity = (ring.material.userData.baseOpacity as number) * (1 - life) ** 1.4
+      wave.front.value = radius
+      wave.life.value = Math.min(1, radius / wave.reach)
     }
     this.group.visible = any
   }
@@ -272,8 +291,42 @@ export class GroundWaves {
   dispose() {
     this.group.removeFromParent()
     for (const geometry of this.geometries) geometry.dispose()
-    for (const ring of this.rings) ring.material.dispose()
+    for (const wave of this.waves) wave.material.dispose()
   }
+}
+
+/** How far behind a crest its wavelets run, metres. */
+const WAKE_LENGTH = 5
+
+// biome-ignore lint/suspicious/noExplicitAny: three's TSL typings can't follow this graph; the shaders are checked when built
+type N = any
+
+/**
+ * How opaque a wave is at a point on its disc, for a crest `front` metres out, `life` of the way
+ * (0 to 1) to its reach.
+ */
+function waveAlpha(front: N, life: N): N {
+  const d: N = length(positionGeometry.xz)
+  // Metres behind the crest: negative ahead of it.
+  const behind: N = front.sub(d)
+  const fade: N = float(1).sub(life).pow(1.3)
+  // The crest: a sharp leading edge and a softer back, thinning as it spreads.
+  const width: N = mix(float(0.22), float(0.1), life)
+  const ahead: N = behind.div(0.05).min(0)
+  const trail: N = behind.div(width).max(0)
+  const lead: N = exp(ahead.mul(ahead).negate())
+  const back: N = exp(trail.mul(trail).negate())
+  const crest: N = lead.mul(back)
+  // The wavelets: rings trailing the crest, closer together and weaker the further back.
+  const wake: N = step(0, behind)
+    .mul(cos(behind.mul(behind.mul(0.35).add(1)).mul(Math.PI * 2 / 0.85)).mul(0.5).add(0.5).pow(6))
+    .mul(exp(behind.div(1.4).negate()))
+    .mul(0.55)
+  // A faint wash where the wave has been, fading behind it.
+  const wash: N = step(0, behind).mul(exp(behind.div(2.5).negate())).mul(0.12)
+  // The splash: the whole start of the wave flares, then settles into the crest.
+  const splash: N = exp(front.div(0.6).negate()).mul(float(1).sub(smoothstep(float(0), front.add(0.3), d))).mul(0.7)
+  return crest.add(wake).add(wash).mul(fade).add(splash).min(1)
 }
 
 // ---------------------------------------------------------------------------------------------

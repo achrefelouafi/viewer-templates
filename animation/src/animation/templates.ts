@@ -25,8 +25,19 @@ export type Motion =
   | { kind: 'extend'; axis: 'x' | 'z'; side: 1 | -1 }
   /** Flies in from `from` (a world offset) tumbling about `axis`, along an arc. */
   | { kind: 'fly'; from: THREE.Vector3; axis: THREE.Vector3; turns: number; arc: number; hover: number }
-  /** An elastic pop as a wave front passes, with a little bump up. */
-  | { kind: 'ripple'; bump: number }
+  /**
+   * Carried up by a passing wave: surges up out of the ground on a damped spring, heaved `bump`
+   * metres up by the crest, leaning away from the wave (`dirX`, `dirZ`: its heading on the
+   * ground) and rocking back as it settles.
+   */
+  | {
+    kind: 'ripple'; bump: number; dirX: number; dirZ: number
+    /** Seconds the first rise takes to settle. */
+    settle: number
+    /** Seconds after its start when each later wave's crest passes it, and how long each heave lasts. */
+    echoes: number[]
+    echo: number
+  }
   /** Whirls in a funnel (`level` 0 bottom to 1 top) until its turn, then spirals down into place. */
   | { kind: 'vortex'; funnel: Funnel; level: number; phase: number; axis: THREE.Vector3 }
   /**
@@ -59,10 +70,9 @@ export type LinePlan = {
   fadeEnd: number
 }
 
-/** Rings that sweep the ground from a point (the ripple's wave fronts). */
+/** Rings that sweep a floor from a point on it (the ripple's wave fronts). */
 export type WavePlan = {
-  origin: THREE.Vector3
-  waves: Array<{ start: number; speed: number; reach: number; color: string }>
+  waves: Array<{ start: number; speed: number; reach: number; color: string; origin: THREE.Vector3 }>
 }
 
 export type Caption = { start: number; end: number; title: string; sub?: string }
@@ -480,61 +490,113 @@ const magnetic: AnimationTemplate = {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 5. Ripple: waves cross the ground from the front door, floor by floor: one raises the floor's
-//    shell, the next brings its furniture, the last closes it over with its ceilings and roof.
+// 5. Ripple: waves cross each floor from where you come onto it (the front door, then the top of
+//    the stairs), at that floor's height and no further than its walls. The first raises the
+//    floor's shell, the next brings its furniture, the last closes it over with its ceilings and
+//    roof, and every wave that passes heaves what is already standing. No rings are drawn: the
+//    waves show only in the house moving.
+
+/** How long a later wave's heave lasts on a piece already standing, seconds. */
+const RIPPLE_ECHO = 0.9
 
 const ripple: AnimationTemplate = {
   id: 'ripple',
   name: 'Ripple',
-  tagline: 'A shockwave rolls out from the front door and the house springs up behind it.',
+  tagline: 'Waves roll across each floor from its entrance and the house springs up behind them.',
   accent: '#2fd4a7',
   build(set) {
     const tracks = new Map<string, Track>()
-    // The front door if there is one on the ground floor, the middle otherwise.
-    const door = set.elements
-      .filter((e) => e.kind === 'door' && e.storey === 0)
-      .sort((a, b) => distanceFrom(b, set.center) - distanceFrom(a, set.center))[0]
-    const origin = door ? door.center.clone() : set.center.clone()
-    origin.y = set.groundY
-
-    let farthest = 1
-    for (const e of set.elements) farthest = Math.max(farthest, distanceFrom(e, origin) + Math.max(e.size.x, e.size.z) / 2)
-    // A front takes about 3 s to cross the plot, however big the house is.
-    const speed = Math.max(1.2, farthest / 3)
-    const groups: Array<{ phases: BuildPhase[]; bump: number; duration: number; speed: number; color: string }> = [
-      { phases: ['ground', 'frame', 'walls', 'stairs', 'openings'], bump: 0.35, duration: 1.1, speed, color: '#2fd4a7' },
-      { phases: ['items'], bump: 0.6, duration: 0.7, speed: speed * 1.3, color: '#7ce8ff' },
-      { phases: ['ceilings', 'exterior', 'roof'], bump: 0.3, duration: 1, speed: speed * 1.15, color: '#b6f7e2' },
-    ]
-    const waves: WavePlan['waves'] = []
     let top = 0
     for (const e of set.elements) top = Math.max(top, e.storey)
+    const groups: Array<{ phases: BuildPhase[]; bump: number; settle: number; pace: number }> = [
+      { phases: ['ground', 'frame', 'walls', 'stairs', 'openings'], bump: 0.35, settle: 1.5, pace: 1 },
+      { phases: ['items'], bump: 0.5, settle: 1.1, pace: 1.3 },
+      { phases: ['ceilings', 'exterior', 'roof'], bump: 0.3, settle: 1.3, pace: 1.15 },
+    ]
+    // Per piece: when its own wave reaches it, and when each later wave on its floor does.
+    type Arrival = { start: number; settle: number; bump: number; dirX: number; dirZ: number; echoes: number[] }
+    const arrivals = new Map<string, Arrival>()
+
     let t = 0.4
     for (let storey = 0; storey <= top; storey++) {
+      const onFloor = set.elements.filter((e) => e.storey === storey)
+      if (onFloor.length === 0) continue
+      const origin = floorEntrance(set, storey)
+      // On the floor's slab when it has one, else under its lowest piece.
+      const slabs = onFloor.filter((e) => e.phase === 'ground')
+      origin.y = slabs.length > 0
+        ? Math.max(...slabs.map((e) => e.box.max.y))
+        : storey === 0 ? set.groundY : Math.min(...onFloor.map((e) => e.box.min.y))
+      let farthest = 1
+      for (const e of onFloor) farthest = Math.max(farthest, distanceFrom(e, origin) + Math.max(e.size.x, e.size.z) / 2)
+      // A front takes about 2.5 s to cross the floor, however big it is.
+      const speed = Math.max(1.2, farthest / 2.5)
+      const floorWaves: Array<{ start: number; speed: number }> = []
+
       for (const group of groups) {
-        const list = set.elements.filter((e) => e.storey === storey && group.phases.includes(e.phase))
+        const list = onFloor.filter((e) => group.phases.includes(e.phase))
         if (list.length === 0) continue
+        const waveSpeed = speed * group.pace
         for (const e of list) {
           // Within a wave the slab leads, the walls follow a beat behind, the openings last.
           const lag = (group.phases.indexOf(e.phase) / group.phases.length) * 0.5
           // The slab is laid as its wave sets off (its rooms grow from their centres); the rest
-          // rises where the front reaches it.
-          const reached = e.phase === 'ground' ? 0 : distanceFrom(e, origin) / group.speed
-          tracks.set(e.id, {
-            start: t + reached + lag + (e.phase === 'ground' ? 0 : 0.25),
-            duration: group.duration,
-            motion: { kind: 'ripple', bump: group.bump },
+          // rises just behind the crest, where it reaches it.
+          const reached = e.phase === 'ground' ? 0 : distanceFrom(e, origin) / waveSpeed
+          const dx = e.center.x - origin.x
+          const dz = e.center.z - origin.z
+          const away = Math.hypot(dx, dz)
+          arrivals.set(e.id, {
+            start: t + reached + lag + (e.phase === 'ground' ? 0 : 0.12),
+            settle: group.settle, bump: group.bump,
+            dirX: away > 1e-3 ? dx / away : 0, dirZ: away > 1e-3 ? dz / away : 0,
+            echoes: [],
           })
         }
-        waves.push({ start: t, speed: group.speed, reach: farthest + 2, color: group.color })
-        t += (farthest / group.speed) * 0.8 + 0.35
+        floorWaves.push({ start: t, speed: waveSpeed })
+        t += (farthest / waveSpeed) * 0.8 + 0.35
       }
+
+      // Every later wave on this floor heaves what is already standing as its crest passes. A
+      // piece that rides on another (a door in its wall) gets the heave from it instead.
+      for (const e of onFloor) {
+        const own = arrivals.get(e.id)
+        if (!own || e.parentId) continue
+        for (const wave of floorWaves) {
+          const at = wave.start + distanceFrom(e, origin) / wave.speed
+          if (at > own.start + own.settle * 0.6) own.echoes.push(at - own.start)
+        }
+      }
+    }
+
+    for (const [id, a] of arrivals) {
+      const last = a.echoes.length > 0 ? a.echoes[a.echoes.length - 1]! + RIPPLE_ECHO : 0
+      tracks.set(id, {
+        start: a.start,
+        duration: Math.max(a.settle, last),
+        motion: { kind: 'ripple', bump: a.bump, dirX: a.dirX, dirZ: a.dirZ, settle: a.settle, echoes: a.echoes, echo: RIPPLE_ECHO },
+      })
     }
 
     let duration = 0
     for (const track of tracks.values()) duration = Math.max(duration, track.start + track.duration)
-    return { tracks, duration: duration + 0.8, orbit: Math.PI / 2, waves: { origin, waves } }
+    return { tracks, duration: duration + 0.8, orbit: Math.PI / 2 }
   },
+}
+
+/**
+ * Where you come onto a floor: the ground floor's front door (the door farthest out), an upper
+ * floor's stairs (the highest flight reaching it), else that floor's door, else the middle.
+ */
+function floorEntrance(set: BuildSet, storey: number): THREE.Vector3 {
+  const outermost = (list: BuildElement[]) =>
+    list.sort((a, b) => distanceFrom(b, set.center) - distanceFrom(a, set.center))[0]
+  const doors = set.elements.filter((e) => e.kind === 'door' && e.storey === storey)
+  const stairs = set.elements
+    .filter((e) => e.phase === 'stairs' && (e.storey === storey - 1 || e.storey === storey))
+    .sort((a, b) => b.box.max.y - a.box.max.y)
+  const pick = storey === 0 ? outermost(doors) : stairs[0] ?? outermost(doors)
+  return pick ? pick.center.clone() : set.center.clone()
 }
 
 // ---------------------------------------------------------------------------------------------
