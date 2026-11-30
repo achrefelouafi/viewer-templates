@@ -38,6 +38,11 @@ export type Motion =
     echoes: number[]
     echo: number
   }
+  /**
+   * Lifts off a model kit's sheet, where it lay `from` (a world offset from its place) turned by
+   * `lay` at `scale`, and flies along an arc `arc` metres high, turning upright, into its place.
+   */
+  | { kind: 'kit'; from: THREE.Vector3; lay: THREE.Quaternion; scale: number; arc: number }
   /** Whirls in a funnel (`level` 0 bottom to 1 top) until its turn, then spirals down into place. */
   | { kind: 'vortex'; funnel: Funnel; level: number; phase: number; axis: THREE.Vector3 }
   /**
@@ -94,6 +99,42 @@ export type CrewBox = {
   gone: number
 }
 
+/** The Model kit's sheet on the ground: its extent, the rails between its rows, and when it goes. */
+export type BoardPlan = {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+  y: number
+  rails: number[]
+  fadeStart: number
+  fadeEnd: number
+}
+
+/** Code build's script: each line and when it is typed, the file's name, and when the panel shows. */
+export type CodePlan = {
+  title: string
+  lines: Array<{ text: string; start: number; end: number }>
+  start: number
+  end: number
+}
+
+/** Scan's sweep (along x, over the house's extent) and when each piece turns solid out of its points. */
+export type ScanPlan = {
+  solid: Map<string, number>
+  sweepStart: number
+  sweepEnd: number
+  fromX: number
+  toX: number
+  minY: number
+  maxY: number
+  minZ: number
+  maxZ: number
+  /** A point's size, metres. */
+  pointSize: number
+  end: number
+}
+
 /** A point a cursor passes through, and when. */
 export type CursorKey = { time: number; x: number; y: number; z: number }
 
@@ -128,12 +169,16 @@ export type Timeline = {
   cameraKeys?: CameraKey[]
   noir?: NoirPlan
   crew?: CrewPlan
+  board?: BoardPlan
+  code?: CodePlan
+  scan?: ScanPlan
   /** The camera turns this many radians over the whole timeline when the cinematic camera is on. */
   orbit: number
 }
 
 export type TemplateId =
   | 'blueprint' | 'timelapse' | 'skydrop' | 'magnetic' | 'ripple' | 'tornado' | 'popup' | 'rooms' | 'agents'
+  | 'kit' | 'code' | 'scan'
 
 /** What the person chose for a template, besides the template itself. */
 export type BuildOptions = {
@@ -953,8 +998,233 @@ const agents: AnimationTemplate = {
   },
 }
 
+// ---------------------------------------------------------------------------------------------
+// 10. Model kit: the house comes as a kit. Every part lies flat on a sheet beside the plot, in
+//     rows by kind (slabs, walls, stairs, doors and windows, furniture, ceilings, roof); one by
+//     one, in the build order, each lifts off the sheet, turns upright and flies to its place.
+//     A door or window stays set in its wall, as it would on a real sprue.
+
+const KIT_ORDER: readonly BuildPhase[] = ['ground', 'frame', 'walls', 'stairs', 'items', 'ceilings', 'exterior', 'roof', 'openings']
+
+const kit: AnimationTemplate = {
+  id: 'kit',
+  name: 'Model kit',
+  tagline: 'Every part lies flat on a kit sheet, then lifts off and flies into place.',
+  accent: '#f97316',
+  build(set) {
+    const tracks = new Map<string, Track>()
+    const parts = set.elements.filter((e) => !e.parentId)
+    // Each part laid flat: on its long side if it stands taller than it is thick.
+    const laid = parts.map((e) => {
+      const lay = new THREE.Quaternion()
+      let w = e.size.x
+      let d = e.size.z
+      let thick = e.size.y
+      if (e.size.y > Math.min(e.size.x, e.size.z)) {
+        if (e.size.x >= e.size.z) {
+          lay.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2)
+          d = e.size.y
+          thick = e.size.z
+        } else {
+          lay.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)
+          w = e.size.y
+          thick = e.size.x
+        }
+      }
+      return { e, lay, w, d, thick }
+    })
+    // At a scale that makes the kit about the size of the plot.
+    let area = 0
+    for (const p of laid) area += p.w * p.d
+    const scale = THREE.MathUtils.clamp(Math.sqrt((set.size.x * set.size.z * 0.55) / Math.max(0.01, area)), 0.12, 0.7)
+    const pad = Math.max(0.08, set.radius * 0.012)
+    const sheetWidth = Math.max(set.size.x, 6)
+    const minX = set.center.x - sheetWidth / 2
+    const startZ = set.box.max.z + 1.5 + set.radius * 0.15
+    const y = set.groundY + 0.02
+
+    // Shelf packing, a new row for each kind of part.
+    laid.sort((a, b) => KIT_ORDER.indexOf(a.e.phase) - KIT_ORDER.indexOf(b.e.phase) || b.w * b.d - a.w * a.d)
+    let x = minX + pad
+    let z = startZ + pad
+    let rowDepth = 0
+    let phase: BuildPhase | null = null
+    const rails: number[] = []
+    let maxX = minX + sheetWidth
+    for (const p of laid) {
+      const w = p.w * scale
+      const d = p.d * scale
+      const newKind = phase !== null && p.e.phase !== phase
+      if (newKind || (x + w > minX + sheetWidth - pad && x > minX + pad)) {
+        z += rowDepth + pad
+        if (newKind) {
+          rails.push(z)
+          z += pad
+        }
+        x = minX + pad
+        rowDepth = 0
+      }
+      phase = p.e.phase
+      const slot = new THREE.Vector3(x + w / 2, y + (p.thick * scale) / 2, z + d / 2)
+      maxX = Math.max(maxX, x + w + pad)
+      x += w + pad
+      rowDepth = Math.max(rowDepth, d)
+      const from = slot.sub(p.e.center)
+      const arc = 1.2 + set.size.y * 0.35 + p.e.seed * 0.8
+      tracks.set(p.e.id, { start: 0, duration: 1, motion: { kind: 'kit', from, lay: p.lay, scale, arc }, showBefore: true, dust: 0.25 })
+    }
+    const maxZ = z + rowDepth + pad
+
+    // A moment to take the kit in, then the parts go, in the build order.
+    const order = [...parts].sort((a, b) => byRank(a, b) || a.seed - b.seed)
+    const from = 2.2
+    const span = THREE.MathUtils.clamp(order.length * 0.14, 9, 24)
+    let end = from
+    stagger(order, from, from + span, 1.15, (e, start, duration) => {
+      const track = tracks.get(e.id)!
+      track.start = start
+      track.duration = duration
+      end = Math.max(end, start + duration)
+    })
+
+    const whole = set.box.clone().union(new THREE.Box3(new THREE.Vector3(minX, y, startZ), new THREE.Vector3(maxX, y + 0.5, maxZ)))
+    return {
+      tracks,
+      duration: end + 1.2,
+      orbit: Math.PI * 0.2,
+      board: { minX, maxX, minZ: startZ, maxZ, y, rails, fadeStart: end - 0.4, fadeEnd: end + 0.6 },
+      cameraKeys: [
+        { time: 0, box: whole.clone().expandByScalar(set.radius * 0.05), polar: Math.PI * 0.3 },
+        { time: end - 0.6, box: set.box.clone().expandByScalar(set.radius * 0.25), polar: Math.PI * 0.32 },
+      ],
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------------------------
+// 11. Code build: the house is written as code. A panel in the corner types the build script
+//     out line by line, floor by floor, from the project's own pieces (their names and sizes);
+//     as each line is done, its piece appears.
+
+const CODE_CALL: Record<string, string> = {
+  wall: 'wall', slab: 'slab', door: 'door', window: 'window', item: 'place', roof: 'roof',
+  stair: 'stairs', ceiling: 'ceiling', column: 'column', fence: 'fence', zone: 'zone',
+}
+
+const m = (n: number) => (Math.round(n * 100) / 100).toFixed(2)
+
+function codeLine(e: BuildElement): string {
+  const call = CODE_CALL[e.kind] ?? (e.kind.replace(/[^A-Za-z]/g, '') || 'part')
+  const name = e.name ? `"${e.name.replace(/"/g, "'").slice(0, 28)}", ` : ''
+  const long = Math.max(e.size.x, e.size.z)
+  switch (e.phase) {
+    case 'walls':
+    case 'frame':
+      return `${call}(${name}${m(long)}, ${m(e.size.y)})`
+    case 'ground':
+    case 'ceilings':
+      return `${call}(${name}${m(e.size.x)}, ${m(e.size.z)})`
+    case 'openings':
+      return `${call}(${name}${m(long)}, ${m(e.size.y)})`
+    case 'items':
+      return `${call}(${name || '"item", '}at(${m(e.center.x)}, ${m(e.center.z)}))`
+    default:
+      return `${call}(${name}${m(e.size.x)}, ${m(e.size.y)}, ${m(e.size.z)})`
+  }
+}
+
+const code: AnimationTemplate = {
+  id: 'code',
+  name: 'Code build',
+  tagline: 'The house is typed out as code, line by line, and each piece appears as its line runs.',
+  accent: '#82aaff',
+  build(set) {
+    const tracks = new Map<string, Track>()
+    const lines: CodePlan['lines'] = []
+    const pieces = [...set.elements].sort((a, b) => byRank(a, b) || a.seed - b.seed)
+    // About 40 s of typing at most, however big the house.
+    const chars = pieces.reduce((sum, e) => sum + codeLine(e).length, 0)
+    const perChar = Math.min(0.03, 40 / Math.max(1, chars + pieces.length * 6))
+    let t = 0.6
+    const say = (text: string, pause = 0.05) => {
+      const start = t
+      const end = t + Math.max(0.08, text.length * perChar)
+      lines.push({ text, start, end })
+      t = end + pause
+      return end
+    }
+    say(`const house = await pascal.project()`, 0.25)
+    let storey = -1
+    for (const e of pieces) {
+      if (e.storey !== storey) {
+        storey = e.storey
+        const level = set.levels[storey]
+        say(`// ${level?.name || (storey === 0 ? 'Ground floor' : `Floor ${storey}`)}`, 0.1)
+      }
+      const done = say(codeLine(e))
+      tracks.set(e.id, {
+        start: done,
+        duration: e.phase === 'items' || e.phase === 'openings' ? 0.45 : 0.6,
+        motion: e.phase === 'items' || e.phase === 'openings' ? { kind: 'pop', overshoot: 1.5 } : { kind: 'rise', inOut: true },
+      })
+    }
+    const last = say(`house.build()  // ${pieces.length} pieces`, 0.3)
+    return {
+      tracks,
+      duration: last + 2,
+      orbit: Math.PI * 0.4,
+      code: { title: 'build.ts', lines, start: 0.1, end: last + 1.1 },
+    }
+  },
+}
+
+// ---------------------------------------------------------------------------------------------
+// 12. Scan: a scanner's beam sweeps across the plot and leaves a point cloud in the exact shape
+//     of the house, sampled from its real surfaces; then, floor by floor in the build order, each
+//     piece solidifies out of its points.
+
+const scan: AnimationTemplate = {
+  id: 'scan',
+  name: 'Scan',
+  tagline: 'A scanner beam sweeps the plot into a point cloud, and the house solidifies out of it.',
+  accent: '#38bdf8',
+  build(set) {
+    const tracks = new Map<string, Track>()
+    const solid = new Map<string, number>()
+    const sweepStart = 0.5
+    const sweepEnd = sweepStart + THREE.MathUtils.clamp(set.size.x / 3, 3, 6)
+    const order = [...set.elements].sort((a, b) => byRank(a, b) || a.seed - b.seed)
+    const from = sweepEnd + 0.8
+    const span = THREE.MathUtils.clamp(order.length * 0.05, 4, 16)
+    let end = from
+    stagger(order, from, from + span, 0.7, (e, start, duration) => {
+      tracks.set(e.id, { start, duration, motion: { kind: 'rise', inOut: true } })
+      solid.set(e.id, start)
+      end = Math.max(end, start + duration)
+    })
+    return {
+      tracks,
+      duration: end + 1.4,
+      orbit: Math.PI * 0.35,
+      scan: {
+        solid,
+        sweepStart,
+        sweepEnd,
+        fromX: set.box.min.x - 0.4,
+        toX: set.box.max.x + 0.4,
+        minY: set.groundY,
+        maxY: set.box.max.y,
+        minZ: set.box.min.z,
+        maxZ: set.box.max.z,
+        pointSize: THREE.MathUtils.clamp(set.radius * 0.0045, 0.025, 0.07),
+        end: end + 1,
+      },
+    }
+  },
+}
+
 export const TEMPLATES: readonly AnimationTemplate[] = [
-  blueprint, timelapse, skydrop, magnetic, ripple, tornado, popup, rooms, agents,
+  blueprint, timelapse, skydrop, magnetic, ripple, tornado, popup, rooms, agents, kit, code, scan,
 ]
 
 

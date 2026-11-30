@@ -6,6 +6,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { CrewOverlay } from './crew'
+import { CodePanel, KitBoard, ScanCloud } from './showpieces'
 import { BlueprintLines, DustPool, GroundWaves, RoomFloors } from './effects'
 import { type BuildElement, type BuildSet, collectBuild } from './elements'
 import { clearFloorInk, floorInk, setFloorInk } from './ink'
@@ -49,6 +50,10 @@ type Run = {
   waves: GroundWaves | null
   /** The Agents template's cursors and the boxes they draw. */
   crew: CrewOverlay | null
+  /** Model kit's sheet, Code build's panel, Scan's point cloud. */
+  board: KitBoard | null
+  code: CodePanel | null
+  scan: ScanCloud | null
   /** The Noir look's paper plans, one per floor. */
   papers: PaperSheet[]
   /** Slabs that build room by room: the tiles, and the slab hidden until they are down. */
@@ -130,6 +135,9 @@ function restore(run: Run) {
   run.lines?.dispose()
   run.waves?.dispose()
   run.crew?.dispose()
+  run.board?.dispose()
+  run.code?.dispose()
+  run.scan?.dispose()
   for (const floors of run.floors.values()) floors.dispose()
   for (const paper of run.papers) paper.dispose()
   if (run.timeline.noir) clearFloorInk()
@@ -176,6 +184,13 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   if (waves) scene.add(waves.group)
   const crew = timeline.crew ? new CrewOverlay(timeline.crew) : null
   if (crew) scene.add(crew.group)
+  const board = timeline.board ? new KitBoard(timeline.board) : null
+  if (board) scene.add(board.group)
+  const code = timeline.code ? new CodePanel(timeline.code) : null
+  if (code) scene.add(code.group)
+  // Sampled from the pieces at rest, before any of them moves.
+  const scan = timeline.scan ? new ScanCloud(set.elements, timeline.scan) : null
+  if (scan) scene.add(scan.group)
 
   // A slab that spreads in grows room by room, each from its own room's centre.
   const floors = new Map<string, RoomFloors>()
@@ -219,7 +234,7 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   }
 
   return {
-    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, papers, floors,
+    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, board, code, scan, papers, floors,
     cameraKey: -1, caption: null,
     time: 0, clock: 0, cameraTaken: false,
   }
@@ -379,6 +394,8 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     handBackBatches(run)
     applyNoir(run, run.time)
     run.crew?.update(run.time)
+    run.board?.update(run.time)
+    run.scan?.update(run.time)
     if (store.cinematic && controls) {
       if (run.timeline.cameraKeys) updateCamera(run, controls, true)
       else frameBuild(controls, run.set, FRAMING_SPREAD[store.template] ?? 0.15)
@@ -549,7 +566,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
 
   // Priority 0 runs before Pascal's render (priority 1), so every frame draws the pose it set.
   const lastFrameRef = useRef(0)
-  useFrame(() => {
+  useFrame((frame) => {
     const run = runRef.current
     const now = performance.now()
     // Wall-clock time, so a frame limiter or a slow GPU slows the picture, never the timeline. A
@@ -593,6 +610,9 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     run.lines?.update(run.time)
     run.waves?.update(run.time)
     run.crew?.update(run.time)
+    run.board?.update(run.time)
+    run.code?.update(run.time, frame.camera)
+    run.scan?.update(run.time)
 
     if (state.status === 'playing' && state.cinematic && !run.cameraTaken && controls) {
       controls.rotate((run.timeline.orbit / run.timeline.duration) * dt * state.speed, 0, false)

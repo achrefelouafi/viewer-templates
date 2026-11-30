@@ -479,6 +479,16 @@ main[data-source] > div:has([class*="pascal-loader-"]) [class*="pascal-loader-"]
 @keyframes anim-crew-box { 0%, 10% { stroke-dashoffset: 56; } 60%, 100% { stroke-dashoffset: 0; } }
 @keyframes anim-crew-a { 0%, 10% { transform: translate(-17px, -11px); } 60%, 100% { transform: translate(0, 0); } }
 @keyframes anim-crew-b { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-6px, 4px); } }
+.anim-kit-part { transform-box: fill-box; transform-origin: center; }
+.anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-kit-part { animation: anim-kit-part 2.4s ease-in-out infinite; }
+@keyframes anim-kit-part { 0%, 15% { transform: none; } 60%, 100% { transform: translate(11px, -9px) rotate(-90deg); opacity: 0; } }
+.anim-code-line { transform-box: fill-box; transform-origin: 0% 50%; }
+.anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-code-line { animation: anim-code-line 2.4s steps(6) infinite; }
+.anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-code-line-2 { animation-delay: 0.4s; }
+.anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-code-line-3 { animation-delay: 0.8s; }
+@keyframes anim-code-line { 0% { transform: scaleX(0); } 40%, 100% { transform: scaleX(1); } }
+.anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-scan-beam { animation: anim-scan-beam 2s ease-in-out infinite alternate; }
+@keyframes anim-scan-beam { from { transform: translateX(0); } to { transform: translateX(24px); } }
 .anim-card:is([aria-pressed="true"], :hover, :focus-visible) .anim-room { animation: anim-room 3.2s steps(1) infinite; }
 @keyframes anim-room { 0% { transform: translate(0, 0); } 25% { transform: translate(14px, 0); } 50% { transform: translate(14px, 9px); } 75% { transform: translate(0, 9px); } }
 

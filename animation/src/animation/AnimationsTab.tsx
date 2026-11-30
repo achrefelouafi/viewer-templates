@@ -97,6 +97,31 @@ function TemplateGlyph({ id, accent }: { id: TemplateId; accent: string }) {
           <path className="anim-crew-b" d="M30 4 V11 L32 9.3 L33.3 12 L34.6 11.4 L33.3 8.8 L35.6 8.8 Z" fill={accent} opacity="0.6" />
         </svg>
       )
+    case 'kit':
+      return (
+        <svg aria-hidden className="anim-glyph" viewBox="0 0 40 28">
+          <rect {...common} height="8" opacity="0.5" rx="1" width="30" x="5" y="18" />
+          <rect className="anim-kit-part" fill={accent} height="3" rx="0.6" width="8" x="9" y="20.5" />
+          <rect fill={accent} height="3" opacity="0.55" rx="0.6" width="6" x="21" y="20.5" />
+          <path {...common} d="M20 15 V5 L28 9 V15" opacity="0.7" />
+        </svg>
+      )
+    case 'code':
+      return (
+        <svg aria-hidden className="anim-glyph" viewBox="0 0 40 28">
+          <path {...common} d="M10 9 L5 14 L10 19 M30 9 L35 14 L30 19" />
+          <rect className="anim-code-line" fill={accent} height="2.5" rx="1" width="14" x="13" y="9" />
+          <rect className="anim-code-line anim-code-line-2" fill={accent} height="2.5" opacity="0.6" rx="1" width="10" x="13" y="13" />
+          <rect className="anim-code-line anim-code-line-3" fill={accent} height="2.5" opacity="0.4" rx="1" width="12" x="13" y="17" />
+        </svg>
+      )
+    case 'scan':
+      return (
+        <svg aria-hidden className="anim-glyph" viewBox="0 0 40 28">
+          <path d="M8 24 V12 L20 5 L32 12 V24 Z" fill="none" opacity="0.5" stroke={accent} strokeDasharray="0.5 2.4" strokeLinecap="round" strokeWidth="1.8" />
+          <path {...common} className="anim-scan-beam" d="M8 3 V26" />
+        </svg>
+      )
     case 'ripple':
       return (
         <svg aria-hidden className="anim-glyph" viewBox="0 0 40 28">

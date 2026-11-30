@@ -48,11 +48,13 @@ export function arrivalOf(motion: Motion): number {
     case 'rise': return 0.85
     case 'vortex': return 0.93
     case 'page': return 0.8
+    case 'kit': return 0.92
     default: return 0.6
   }
 }
 
 const _axis = new THREE.Vector3()
+const _upright = new THREE.Quaternion()
 
 function basePivot(element: BuildElement, out: THREE.Vector3) {
   return out.set(element.center.x, element.box.min.y, element.center.z)
@@ -208,6 +210,16 @@ export function poseAt(element: BuildElement, track: Track | undefined, time: nu
         // About up × heading, which tips the top towards the heading.
         pose.rotation.setFromAxisAngle(_axis.set(motion.dirZ, 0, -motion.dirX), lean)
       }
+      break
+    }
+    case 'kit': {
+      // Lifts off the sheet, arcs over and turns upright, growing to full size as it lands.
+      pose.pivot.copy(element.center)
+      const e = easeInOutCubic(u)
+      pose.offset.copy(motion.from).multiplyScalar(1 - e)
+      pose.offset.y += Math.sin(e * Math.PI) * motion.arc
+      pose.rotation.copy(motion.lay).slerp(_upright, easeInOutCubic(clamp01(u * 1.15)))
+      pose.scale.setScalar(motion.scale + (1 - motion.scale) * easeInOutCubic(clamp01((u - 0.15) / 0.75)))
       break
     }
     case 'vortex': {

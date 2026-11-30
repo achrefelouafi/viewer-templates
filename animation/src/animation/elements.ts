@@ -27,6 +27,8 @@ export const PHASE_ORDER: readonly BuildPhase[] = [
 export type BuildElement = {
   id: string
   kind: string
+  /** The node's own name in the project, or '' (a wall, a sofa: Code build writes it out). */
+  name: string
   phase: BuildPhase
   object: THREE.Object3D
   /** World bounds at rest. */
@@ -233,6 +235,7 @@ export function collectBuild(source: ViewerSource): BuildSet | null {
     elements.push({
       id,
       kind: node.type!,
+      name: node.name?.trim() || '',
       phase: phaseOf(node.type!),
       object,
       box,
