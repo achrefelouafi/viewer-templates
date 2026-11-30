@@ -1340,7 +1340,9 @@ const sketchbook: AnimationTemplate = {
       tracks.set(e.id, {
         start: fill,
         duration: e.phase === 'openings' || e.phase === 'items' ? 0.4 : 0.5,
-        motion: e.phase === 'ground' || e.phase === 'ceilings' ? { kind: 'spread' } : { kind: 'rise', inOut: true },
+        // Never 'spread': a spreading slab is laid as room tiles in its own colours (`RoomFloors`),
+        // which the Noir look would show in colour before the painting.
+        motion: { kind: 'rise', inOut: true },
       })
       for (let i = segmentsFrom + 2; i < times.length; i += 3) times[i] = fill + 0.35
       end = Math.max(end, fill + 0.6, u)
