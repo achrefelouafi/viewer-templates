@@ -3,10 +3,11 @@ import { parseSettings } from '../pascal/settings'
 
 /**
  * The animation viewer's settings, saved per project by its managers (listing's AGENTS.md, Viewer
- * settings): `{ v: 1, blueprint: { paper: 'blue' }, agents: { cursors: 8 } }`, the colour of the
- * paper plan the Blueprint animation unfolds on each floor and how many cursors build the house in
- * the Agents animation. Every field falls back on its own (an unknown colour is `'white'`, a count
- * outside 2 to 20 is 5), and extra keys from other builds survive.
+ * settings): `{ v: 1, blueprint: { paper: 'blue' }, agents: { cursors: 8, color: '#ff5c7a' } }`,
+ * the colour of the paper plan the Blueprint animation unfolds on each floor, and how many cursors
+ * build the house in the Agents animation and in what colour (none: each its own). Every field
+ * falls back on its own (an unknown paper colour is `'white'`, a count outside 2 to 20 is 5, a
+ * cursor colour that is not `#rrggbb` is mixed), and extra keys from other builds survive.
  */
 
 export const PAPER_COLORS = ['white', 'blue'] as const
@@ -26,9 +27,12 @@ const BlueprintSchema = z.looseObject({
 export const CURSORS_MIN = 2
 export const CURSORS_MAX = 20
 export const DEFAULT_CURSORS = 5
+/** The colour "One colour" starts from. */
+export const DEFAULT_CURSOR_COLOR = '#4c8dff'
 
 const AgentsSchema = z.looseObject({
   cursors: z.catch(z.optional(z.int().check(z.gte(CURSORS_MIN), z.lte(CURSORS_MAX))), undefined),
+  color: z.catch(z.optional(z.string().check(z.regex(/^#[0-9a-fA-F]{6}$/))), undefined),
 })
 
 const AnimationSettingsSchema = z.looseObject({
@@ -72,5 +76,19 @@ export function withCursors(settings: AnimationSettings, cursors: number): Anima
   const { agents, ...rest } = settings
   const { cursors: _old, ...others } = agents ?? {}
   const next = count === DEFAULT_CURSORS ? others : { ...others, cursors: count }
+  return Object.keys(next).length ? { ...rest, agents: next } : rest
+}
+
+/** The one colour every Agents cursor shares (lower case `#rrggbb`), or null for mixed colours. */
+export function cursorColorOf(settings: AnimationSettings): string | null {
+  return settings.agents?.color?.toLowerCase() ?? null
+}
+
+/** Paints the whole Agents crew one colour, or with null gives each cursor its own (the default). */
+export function withCursorColor(settings: AnimationSettings, color: string | null): AnimationSettings {
+  const valid = color && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : null
+  const { agents, ...rest } = settings
+  const { color: _old, ...others } = agents ?? {}
+  const next = valid ? { ...others, color: valid } : others
   return Object.keys(next).length ? { ...rest, agents: next } : rest
 }

@@ -139,6 +139,8 @@ export type TemplateId =
 export type BuildOptions = {
   /** How many cursors the Agents template's crew has. */
   agents?: number
+  /** The one colour the Agents crew shares, or null for a colour each. */
+  agentColor?: string | null
 }
 
 export type AnimationTemplate = {
@@ -826,8 +828,9 @@ const rooms: AnimationTemplate = {
 //    tool. Each one goes to the nearest piece nobody has taken, drags its box out on the floor
 //    from corner to corner, and pulls the box up to the piece's full height while the piece grows
 //    inside it. Floor by floor, in the build order; a piece set in another (a door in its wall)
-//    waits for that one to be up. The crew's size (2 to 20, 5 by default) is a viewer setting
-//    the project's managers choose in Customize; visitors can't change it.
+//    waits for that one to be up. The crew's size (2 to 20, 5 by default) and colours (each its
+//    own, or all one) are viewer settings the project's managers choose in Customize; visitors
+//    can't change them.
 
 /** A crew's colours, one per cursor, far enough apart to tell twenty of them apart. */
 const CREW_COLORS = [
@@ -937,7 +940,11 @@ const agents: AnimationTemplate = {
       duration: end + 1.4,
       orbit: Math.PI * 0.45,
       crew: {
-        agents: paths.map((path, i) => ({ name: `Agent ${i + 1}`, color: CREW_COLORS[i % CREW_COLORS.length]!, path })),
+        agents: paths.map((path, i) => ({
+          name: `Agent ${i + 1}`,
+          color: options?.agentColor ?? CREW_COLORS[i % CREW_COLORS.length]!,
+          path,
+        })),
         boxes,
         start: 0.05,
         end: end + 0.3,

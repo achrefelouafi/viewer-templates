@@ -114,10 +114,10 @@ nodes are rebuilt. Kinds no registered plugin draws are counted and warned once 
 The model, how a manager enters Customize mode, the hook, and the panel are in
 [listing's AGENTS.md](../listing/AGENTS.md#viewer-settings). This template saves two settings: the
 colour of the paper plan the Blueprint animation unfolds on each floor, and how many cursors build
-the house in the Agents animation:
+the house in the Agents animation and in what colour:
 
 ```json
-{ "v": 1, "blueprint": { "paper": "blue" }, "agents": { "cursors": 8 } }
+{ "v": 1, "blueprint": { "paper": "blue" }, "agents": { "cursors": 8, "color": "#ff5c7a" } }
 ```
 
 - `blueprint.paper` is `'white'` (the default: the cream sheet with slate ink; omitted when saved
@@ -132,6 +132,10 @@ the house in the Agents animation:
   missing or out-of-range value is 5). `ProjectViewer` puts it in the animation store (`agents`),
   which `BuildAnimator` passes to the template's `build`. Only Customize changes it (a slider); the
   public Animations tab has no control for it. A change replays an Agents run under way.
+- `agents.color` is a `#rrggbb` colour every cursor shares (Customize: Cursor colours › One colour,
+  with a colour picker). Without it (the default, Mixed) each cursor has its own colour from the
+  crew palette in `templates.ts`; anything that is not `#rrggbb` is mixed. It reaches the store
+  as `agentColor`, beside `agents`.
 - Customize hides while loading, while rendering an MP4 (`useRendering`), or during walkthrough
   mode. Its collapsed pill sits top-right beside the Settings trigger and shifts left when
   `Inspector` or `AnimationStudio` is open on the right edge (`src/styles.css`).

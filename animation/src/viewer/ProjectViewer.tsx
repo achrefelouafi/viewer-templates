@@ -43,7 +43,7 @@ import { useAnimationStore } from '../animation/store'
 import { HudShell } from '../hud/HudShell'
 import { pluginInstallStateOf, publishedSceneSetup } from '../runtime/plugins'
 import { AgentsSettings } from '../settings/AgentsSettings'
-import { cursorsOf, DEFAULT_SETTINGS, paperColorOf, parseAnimationSettings } from '../settings/blueprint'
+import { cursorColorOf, cursorsOf, DEFAULT_SETTINGS, paperColorOf, parseAnimationSettings } from '../settings/blueprint'
 import { BlueprintSettings } from '../settings/BlueprintSettings'
 import { ErrorBoundary, SceneCrashFallback } from './ErrorBoundary'
 
@@ -187,19 +187,20 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision, token }: {
     const animation = useAnimationStore.getState()
     if (animation.template === 'blueprint' && animation.status !== 'idle') animation.replay()
   }, [paperColor])
-  // The Agents crew's size: the saved count, or a manager's draft. Visitors can't change it. A new
-  // count replays an Agents run under way, once the Customize slider has come to rest.
+  // The Agents crew's size and colour: the saved ones, or a manager's draft. Visitors can't change
+  // them. A change replays an Agents run under way, once the Customize control has come to rest.
   const cursors = cursorsOf(settings.value)
+  const cursorColor = cursorColorOf(settings.value)
   useEffect(() => {
     const animation = useAnimationStore.getState()
-    if (animation.agents === cursors) return
-    animation.setAgents(cursors)
+    if (animation.agents === cursors && animation.agentColor === cursorColor) return
+    animation.setAgents(cursors, cursorColor)
     const timer = window.setTimeout(() => {
       const now = useAnimationStore.getState()
       if (now.template === 'agents' && now.status !== 'idle') now.replay()
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [cursors])
+  }, [cursors, cursorColor])
   const openingCamera = useMemo(() => {
     const parsed = parseOpeningCamera(flags.camera)
     return parsed === 'saved' ? savedSceneCamera(floorplanScene.nodes) : parsed

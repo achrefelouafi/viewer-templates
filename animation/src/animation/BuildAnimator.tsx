@@ -147,7 +147,8 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   const set = collectBuild(source)
   if (!set) return null
   const template = templateById(useAnimationStore.getState().template)
-  const timeline = template.build(set, { agents: useAnimationStore.getState().agents })
+  const { agents, agentColor } = useAnimationStore.getState()
+  const timeline = template.build(set, { agents, agentColor })
   const elements: Run['elements'] = []
   for (const element of set.elements) {
     const object = element.object
