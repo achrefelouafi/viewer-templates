@@ -89,6 +89,14 @@ function TemplateGlyph({ id, accent }: { id: TemplateId; accent: string }) {
           <rect className="anim-room" fill={accent} height="9" opacity="0.6" width="14" x="6" y="5" />
         </svg>
       )
+    case 'agents':
+      return (
+        <svg aria-hidden className="anim-glyph" viewBox="0 0 40 28">
+          <rect {...common} className="anim-crew-box" height="11" opacity="0.8" width="17" x="7" y="9" />
+          <path className="anim-crew-a" d="M24 20 V27 L26 25.3 L27.3 28 L28.6 27.4 L27.3 24.8 L29.6 24.8 Z" fill={accent} />
+          <path className="anim-crew-b" d="M30 4 V11 L32 9.3 L33.3 12 L34.6 11.4 L33.3 8.8 L35.6 8.8 Z" fill={accent} opacity="0.6" />
+        </svg>
+      )
     case 'ripple':
       return (
         <svg aria-hidden className="anim-glyph" viewBox="0 0 40 28">

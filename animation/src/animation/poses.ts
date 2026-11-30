@@ -103,7 +103,7 @@ export function poseAt(element: BuildElement, track: Track | undefined, time: nu
   switch (motion.kind) {
     case 'rise': {
       basePivot(element, pose.pivot)
-      const s = motion.overshoot ? backOut(u, motion.overshoot) : easeOutCubic(u)
+      const s = motion.inOut ? easeInOutCubic(u) : motion.overshoot ? backOut(u, motion.overshoot) : easeOutCubic(u)
       pose.scale.set(1, Math.max(MIN, s), 1)
       break
     }

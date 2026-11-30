@@ -11,8 +11,8 @@ import type { PaperPlan } from './paper'
  */
 
 export type Motion =
-  /** Grows up out of the floor from its base. */
-  | { kind: 'rise'; overshoot?: number }
+  /** Grows up out of the floor from its base (eased in and out when `inOut`). */
+  | { kind: 'rise'; overshoot?: number; inOut?: boolean }
   /** Spreads out flat from its centre (slabs, floors). */
   | { kind: 'spread' }
   /** Scales up from its base, with a springy overshoot. */
@@ -75,6 +75,36 @@ export type WavePlan = {
   waves: Array<{ start: number; speed: number; reach: number; color: string; origin: THREE.Vector3 }>
 }
 
+/** One box an Agents cursor draws: dragged from (ax, az) to (bx, bz) on the floor, then pulled up. */
+export type CrewBox = {
+  agent: number
+  ax: number
+  az: number
+  bx: number
+  bz: number
+  minY: number
+  maxY: number
+  /** When the drag starts and how long it takes; when the pull up starts and how long that takes. */
+  down: number
+  drag: number
+  rise: number
+  extrude: number
+  /** The outline fades from `fade` and is gone at `gone`. */
+  fade: number
+  gone: number
+}
+
+/** A point a cursor passes through, and when. */
+export type CursorKey = { time: number; x: number; y: number; z: number }
+
+/** The Agents template's crew: each cursor's name, colour and path, the boxes they draw, and when they show. */
+export type CrewPlan = {
+  agents: Array<{ name: string; color: string; path: CursorKey[] }>
+  boxes: CrewBox[]
+  start: number
+  end: number
+}
+
 export type Caption = { start: number; end: number; title: string; sub?: string }
 
 /** A floor coming into colour: a circle growing from (x, z) to `radius` over the heights it claims. */
@@ -97,12 +127,19 @@ export type Timeline = {
   captions?: Caption[]
   cameraKeys?: CameraKey[]
   noir?: NoirPlan
+  crew?: CrewPlan
   /** The camera turns this many radians over the whole timeline when the cinematic camera is on. */
   orbit: number
 }
 
 export type TemplateId =
-  | 'blueprint' | 'timelapse' | 'skydrop' | 'magnetic' | 'ripple' | 'tornado' | 'popup' | 'rooms'
+  | 'blueprint' | 'timelapse' | 'skydrop' | 'magnetic' | 'ripple' | 'tornado' | 'popup' | 'rooms' | 'agents'
+
+/** What the person chose for a template, besides the template itself. */
+export type BuildOptions = {
+  /** How many cursors the Agents template's crew has. */
+  agents?: number
+}
 
 export type AnimationTemplate = {
   id: TemplateId
@@ -112,7 +149,7 @@ export type AnimationTemplate = {
   accent: string
   /** The scene's look while it plays: 'noir' is the Home Assistant viewer's wireframe (`NoirLook.tsx`). */
   look?: 'noir'
-  build: (set: BuildSet) => Timeline
+  build: (set: BuildSet, options?: BuildOptions) => Timeline
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -784,8 +821,133 @@ const rooms: AnimationTemplate = {
   },
 }
 
+// ---------------------------------------------------------------------------------------------
+// 9. Agents: a crew of cursors builds the house together, as collaborators would in a design
+//    tool. Each one goes to the nearest piece nobody has taken, drags its box out on the floor
+//    from corner to corner, and pulls the box up to the piece's full height while the piece grows
+//    inside it. Floor by floor, in the build order; a piece set in another (a door in its wall)
+//    waits for that one to be up. The crew's size (2 to 20, 5 by default) is a viewer setting
+//    the project's managers choose in Customize; visitors can't change it.
+
+/** A crew's colours, one per cursor, far enough apart to tell twenty of them apart. */
+const CREW_COLORS = [
+  '#4c8dff', '#ff5c7a', '#22c55e', '#f59e0b', '#a855f7', '#06b6d4', '#ef4444', '#84cc16', '#ec4899', '#14b8a6',
+  '#f97316', '#6366f1', '#eab308', '#0ea5e9', '#d946ef', '#10b981', '#fb7185', '#3b82f6', '#c084fc', '#65a30d',
+]
+
+export const CREW_MIN = 2
+export const CREW_MAX = 20
+
+const agents: AnimationTemplate = {
+  id: 'agents',
+  name: 'Agents',
+  tagline: 'A crew of cursors drags out every piece’s box and pulls it up into 3D.',
+  accent: '#4c8dff',
+  build(set, options) {
+    const crew = Math.round(THREE.MathUtils.clamp(options?.agents ?? 5, CREW_MIN, CREW_MAX))
+    const tracks = new Map<string, Track>()
+    const pieces = [...set.elements].sort((a, b) => byRank(a, b) || a.seed - b.seed)
+    // About 1.8 s a piece for one cursor; a small crew on a big house works faster, so the whole
+    // build stays under about 40 s.
+    const pace = THREE.MathUtils.clamp(40 / Math.max(1, (pieces.length * 1.8) / crew), 0.3, 1)
+    const DRAG = 0.45 * pace
+    const EXTRUDE = 0.6 * pace
+    const PAUSE = 0.12 * pace
+
+    // The crew waits in a ring around the house, a little above it.
+    const position: THREE.Vector3[] = []
+    const free: number[] = []
+    const paths: CursorKey[][] = []
+    for (let i = 0; i < crew; i++) {
+      const angle = (i / crew) * TAU + 0.4
+      const p = new THREE.Vector3(
+        set.center.x + Math.cos(angle) * set.radius * 1.25,
+        set.groundY + set.size.y * 0.6 + 0.5,
+        set.center.z + Math.sin(angle) * set.radius * 1.25,
+      )
+      position.push(p)
+      free.push(0.35 + i * 0.06)
+      paths.push([{ time: 0, x: p.x, y: p.y, z: p.z }])
+    }
+
+    const ends = new Map<string, number>()
+    const boxes: CrewBox[] = []
+    const key = (agent: number, time: number, x: number, y: number, z: number) => paths[agent]!.push({ time, x, y, z })
+    let index = 0
+    while (index < pieces.length) {
+      // One group at a time (a floor's walls, its furniture...), shared out among the crew.
+      const rank = buildRank(pieces[index]!)
+      const pool: BuildElement[] = []
+      while (index < pieces.length && buildRank(pieces[index]!) === rank) pool.push(pieces[index++]!)
+      while (pool.length > 0) {
+        // The cursor that is free first takes the piece nearest it.
+        let agent = 0
+        for (let i = 1; i < crew; i++) if (free[i]! < free[agent]!) agent = i
+        const at = position[agent]!
+        let pick = 0
+        let best = Infinity
+        pool.forEach((e, i) => {
+          const d = Math.hypot(e.center.x - at.x, e.box.min.y - at.y, e.center.z - at.z)
+          if (d < best) {
+            best = d
+            pick = i
+          }
+        })
+        const e = pool.splice(pick, 1)[0]!
+        // From the footprint's corner nearest the cursor to the opposite one.
+        const corners: Array<[number, number]> = [
+          [e.box.min.x, e.box.min.z], [e.box.max.x, e.box.min.z], [e.box.max.x, e.box.max.z], [e.box.min.x, e.box.max.z],
+        ]
+        let from = 0
+        for (let i = 1; i < 4; i++) {
+          if (Math.hypot(corners[i]![0] - at.x, corners[i]![1] - at.z) < Math.hypot(corners[from]![0] - at.x, corners[from]![1] - at.z)) from = i
+        }
+        const [ax, az] = corners[from]!
+        const [bx, bz] = corners[(from + 2) % 4]!
+        const minY = e.box.min.y
+        const maxY = Math.max(e.box.max.y, minY + 0.02)
+        const travel = THREE.MathUtils.clamp(Math.hypot(ax - at.x, minY - at.y, az - at.z) / 7, 0.25, 0.9) * pace
+        const arrive = free[agent]! + travel
+        const down = Math.max(arrive, e.parentId ? (ends.get(e.parentId) ?? 0) : 0)
+        const rise = down + DRAG
+        const top = rise + EXTRUDE
+        key(agent, free[agent]!, at.x, at.y, at.z)
+        key(agent, arrive, ax, minY, az)
+        if (down > arrive) key(agent, down, ax, minY, az)
+        key(agent, rise, bx, minY, bz)
+        key(agent, top, bx, maxY, bz)
+        tracks.set(e.id, { start: rise, duration: EXTRUDE, motion: { kind: 'rise', inOut: true } })
+        ends.set(e.id, top)
+        boxes.push({ agent, ax, az, bx, bz, minY, maxY, down, drag: DRAG, rise, extrude: EXTRUDE, fade: top + 0.2, gone: top + 0.8 })
+        at.set(bx, maxY, bz)
+        free[agent] = top + PAUSE
+      }
+    }
+
+    let end = 0
+    for (const f of free) end = Math.max(end, f)
+    // Done: each cursor drifts up and away from its last piece as the crew fades out.
+    paths.forEach((path, i) => {
+      const p = position[i]!
+      path.push({ time: free[i]!, x: p.x, y: p.y, z: p.z })
+      path.push({ time: end + 1, x: p.x, y: p.y + 0.8, z: p.z })
+    })
+    return {
+      tracks,
+      duration: end + 1.4,
+      orbit: Math.PI * 0.45,
+      crew: {
+        agents: paths.map((path, i) => ({ name: `Agent ${i + 1}`, color: CREW_COLORS[i % CREW_COLORS.length]!, path })),
+        boxes,
+        start: 0.05,
+        end: end + 0.3,
+      },
+    }
+  },
+}
+
 export const TEMPLATES: readonly AnimationTemplate[] = [
-  blueprint, timelapse, skydrop, magnetic, ripple, tornado, popup, rooms,
+  blueprint, timelapse, skydrop, magnetic, ripple, tornado, popup, rooms, agents,
 ]
 
 

@@ -23,7 +23,7 @@ read it before changing how projects are read.
 | `src/useProjectScene.ts` | Loading flow: access, scene read, bake download into a blob URL, runtime preparation, credential renewal, optional bake polling. |
 | `src/viewer/ProjectViewer.tsx` | The assembly. Keep it shaped like the hosted viewer's tree; it adds `BuildAnimator` in the canvas and mounts `HudShell` and `AnimationCaption` over it. It mounts no selection manager, `ViewerRooms` or `ViewerHoverLabel` (the bake gets no `onPick`): nothing in the 3D scene highlights or selects under the pointer. |
 | `src/hud/` | Custom Light & Airy HUD over Pascal's stores and selection helpers: `HudShell.tsx` composes `NavigatorRail.tsx` (left collapsible project + building-section floor navigator), `ModeDock.tsx` (bottom-centre: the `ViewMenu.tsx` 3D/2D/Split menu, shown in every stage mode, then the Orbit/Animate switch, 3D only (no walk, drone or camera menu: this is an animation viewer, and the other viewers have those)), `Inspector.tsx` (right Scene/Look/Light settings drawer; Scene has no Levels or Walls modes, the house always shows stacked with Pascal's default walls) and `AnimationStudio.tsx` (the build animations, a panel of their own docked on the right, opened by the dock's Animate; Settings and Animations share the right edge, one at a time). `theme.ts` holds the interface theme (System, Light or Dark, saved in `localStorage`, set from Settings › Look); it sets `dark` and `data-hud-theme` on `<html>` and never touches the 3D scene. |
-| `src/animation/` | Build animations: `elements.ts` measures the pieces, `templates.ts` plans the eight timelines, `poses.ts` poses a piece at a moment, `effects.ts` draws dust, blueprint lines, ground waves and room floors, `BuildAnimator.tsx` plays a run, `AnimationsTab.tsx` provides `AnimationsPanel` (mounted in `src/hud/AnimationStudio.tsx`) and `useAnimationLifecycle`, `AnimationCaption.tsx` the title cards, `store.ts` joins them. |
+| `src/animation/` | Build animations: `elements.ts` measures the pieces, `templates.ts` plans the nine timelines, `poses.ts` poses a piece at a moment, `effects.ts` draws dust, blueprint lines, ground waves and room floors, `crew.ts` the Agents template's cursors and the boxes they draw, `BuildAnimator.tsx` plays a run, `AnimationsTab.tsx` provides `AnimationsPanel` (mounted in `src/hud/AnimationStudio.tsx`) and `useAnimationLifecycle`, `AnimationCaption.tsx` the title cards, `store.ts` joins them. |
 | `src/viewer/screens.tsx`, `ErrorBoundary.tsx` | Status and Sign in with Pascal screens, the crash fallback. |
 | `src/runtime/bootstrap.ts` | `prepareSceneRuntime`: built-in nodes, viewer config (assets, sounds, icons, local decoders), read-only lease, library materials, artifact store, plugins. |
 | `src/runtime/plugins.ts` | The plugin allowlist, install-state rules and the unknown-kind warning. |
@@ -33,7 +33,7 @@ read it before changing how projects are read.
 | `src/runtime/trees-render.d.ts` | Type-only stand-in for the trees render entry (mapped in `tsconfig.json` `paths`). |
 | `src/pascal/` | The API client and Open from Pascal helpers, shared with `listing`. No React, no three.js. |
 | `src/pascal-react/` | `useViewerSettings`, `SettingsPanel` and its field blocks, byte-identical to `listing/src/pascal-react/` and `immersive/src/pascal-react/`. |
-| `src/settings/` | This template's viewer settings: `blueprint.ts` (schema, per-field fallback, helpers) and `BlueprintSettings.tsx` (Customize panel field block). |
+| `src/settings/` | This template's viewer settings: `blueprint.ts` (schema, per-field fallback, helpers), `BlueprintSettings.tsx` and `AgentsSettings.tsx` (Customize panel field blocks). |
 | `src/styles.css` | Tailwind, the viewer UI theme, Barlow and Geist Mono, and the `@source` scan of plugin sources. |
 | `public/` | The viewer's sounds (`audios/sfx/`) and control icons (`icons/`), served from this origin. |
 | `vite.config.ts` | The editor and Next boundary, singleton dedupe, self-hosted decoders and the production CSP. |
@@ -112,11 +112,12 @@ nodes are rebuilt. Kinds no registered plugin draws are counted and warned once 
 ## Viewer settings
 
 The model, how a manager enters Customize mode, the hook, and the panel are in
-[listing's AGENTS.md](../listing/AGENTS.md#viewer-settings). This template saves one setting, the
-colour of the paper plan the Blueprint animation unfolds on each floor:
+[listing's AGENTS.md](../listing/AGENTS.md#viewer-settings). This template saves two settings: the
+colour of the paper plan the Blueprint animation unfolds on each floor, and how many cursors build
+the house in the Agents animation:
 
 ```json
-{ "v": 1, "blueprint": { "paper": "blue" } }
+{ "v": 1, "blueprint": { "paper": "blue" }, "agents": { "cursors": 8 } }
 ```
 
 - `blueprint.paper` is `'white'` (the default: the cream sheet with slate ink; omitted when saved
@@ -127,6 +128,10 @@ colour of the paper plan the Blueprint animation unfolds on each floor:
 - `settings.value` drives the paper while a manager edits a draft in Customize mode (a change
   replays a Blueprint run under way); visitors never see the Customize panel and only receive what
   was saved. `<main data-blueprint-paper>` says which colour is in use.
+- `agents.cursors` is a whole number from 2 to 20 (the default 5 is omitted when saved back; a
+  missing or out-of-range value is 5). `ProjectViewer` puts it in the animation store (`agents`),
+  which `BuildAnimator` passes to the template's `build`. Only Customize changes it (a slider); the
+  public Animations tab has no control for it. A change replays an Agents run under way.
 - Customize hides while loading, while rendering an MP4 (`useRendering`), or during walkthrough
   mode. Its collapsed pill sits top-right beside the Settings trigger and shifts left when
   `Inspector` or `AnimationStudio` is open on the right edge (`src/styles.css`).

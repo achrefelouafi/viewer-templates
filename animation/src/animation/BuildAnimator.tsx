@@ -5,6 +5,7 @@ import type { CameraControlsImpl } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
+import { CrewOverlay } from './crew'
 import { BlueprintLines, DustPool, GroundWaves, RoomFloors } from './effects'
 import { type BuildElement, type BuildSet, collectBuild } from './elements'
 import { clearFloorInk, floorInk, setFloorInk } from './ink'
@@ -46,6 +47,8 @@ type Run = {
   dust: DustPool
   lines: BlueprintLines | null
   waves: GroundWaves | null
+  /** The Agents template's cursors and the boxes they draw. */
+  crew: CrewOverlay | null
   /** The Noir look's paper plans, one per floor. */
   papers: PaperSheet[]
   /** Slabs that build room by room: the tiles, and the slab hidden until they are down. */
@@ -126,6 +129,7 @@ function restore(run: Run) {
   run.dust.dispose()
   run.lines?.dispose()
   run.waves?.dispose()
+  run.crew?.dispose()
   for (const floors of run.floors.values()) floors.dispose()
   for (const paper of run.papers) paper.dispose()
   if (run.timeline.noir) clearFloorInk()
@@ -143,7 +147,7 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   const set = collectBuild(source)
   if (!set) return null
   const template = templateById(useAnimationStore.getState().template)
-  const timeline = template.build(set)
+  const timeline = template.build(set, { agents: useAnimationStore.getState().agents })
   const elements: Run['elements'] = []
   for (const element of set.elements) {
     const object = element.object
@@ -169,6 +173,8 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   if (lines) scene.add(lines.group)
   const waves = timeline.waves ? new GroundWaves(timeline.waves) : null
   if (waves) scene.add(waves.group)
+  const crew = timeline.crew ? new CrewOverlay(timeline.crew) : null
+  if (crew) scene.add(crew.group)
 
   // A slab that spreads in grows room by room, each from its own room's centre.
   const floors = new Map<string, RoomFloors>()
@@ -212,7 +218,7 @@ function startRun(source: ViewerSource, scene: THREE.Scene, levelName: LevelName
   }
 
   return {
-    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, papers, floors,
+    set, timeline, elements, hiddenBatches: new Set(), dust, lines, waves, crew, papers, floors,
     cameraKey: -1, caption: null,
     time: 0, clock: 0, cameraTaken: false,
   }
@@ -314,7 +320,7 @@ function publishRanges(controls: Controls, fit: number) {
 }
 
 /** Spread around the build that the opening framing leaves room for: the storm. */
-const FRAMING_SPREAD: Record<string, number> = { magnetic: 0.6 }
+const FRAMING_SPREAD: Record<string, number> = { magnetic: 0.6, agents: 0.4 }
 
 function updateCamera(run: Run, controls: Controls | null, cinematic: boolean) {
   const keys = run.timeline.cameraKeys
@@ -371,6 +377,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     applyPoses(run, run.time)
     handBackBatches(run)
     applyNoir(run, run.time)
+    run.crew?.update(run.time)
     if (store.cinematic && controls) {
       if (run.timeline.cameraKeys) updateCamera(run, controls, true)
       else frameBuild(controls, run.set, FRAMING_SPREAD[store.template] ?? 0.15)
@@ -584,6 +591,7 @@ export function BuildAnimator({ source, ready }: { source: ViewerSource; ready: 
     run.dust.update(run.clock, dt)
     run.lines?.update(run.time)
     run.waves?.update(run.time)
+    run.crew?.update(run.time)
 
     if (state.status === 'playing' && state.cinematic && !run.cameraTaken && controls) {
       controls.rotate((run.timeline.orbit / run.timeline.duration) * dt * state.speed, 0, false)

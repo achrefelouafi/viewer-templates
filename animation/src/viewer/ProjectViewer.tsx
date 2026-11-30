@@ -42,7 +42,8 @@ import { setPaperColor } from '../animation/paper'
 import { useAnimationStore } from '../animation/store'
 import { HudShell } from '../hud/HudShell'
 import { pluginInstallStateOf, publishedSceneSetup } from '../runtime/plugins'
-import { DEFAULT_SETTINGS, paperColorOf, parseAnimationSettings } from '../settings/blueprint'
+import { AgentsSettings } from '../settings/AgentsSettings'
+import { cursorsOf, DEFAULT_SETTINGS, paperColorOf, parseAnimationSettings } from '../settings/blueprint'
 import { BlueprintSettings } from '../settings/BlueprintSettings'
 import { ErrorBoundary, SceneCrashFallback } from './ErrorBoundary'
 
@@ -186,6 +187,19 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision, token }: {
     const animation = useAnimationStore.getState()
     if (animation.template === 'blueprint' && animation.status !== 'idle') animation.replay()
   }, [paperColor])
+  // The Agents crew's size: the saved count, or a manager's draft. Visitors can't change it. A new
+  // count replays an Agents run under way, once the Customize slider has come to rest.
+  const cursors = cursorsOf(settings.value)
+  useEffect(() => {
+    const animation = useAnimationStore.getState()
+    if (animation.agents === cursors) return
+    animation.setAgents(cursors)
+    const timer = window.setTimeout(() => {
+      const now = useAnimationStore.getState()
+      if (now.template === 'agents' && now.status !== 'idle') now.replay()
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [cursors])
   const openingCamera = useMemo(() => {
     const parsed = parseOpeningCamera(flags.camera)
     return parsed === 'saved' ? savedSceneCamera(floorplanScene.nodes) : parsed
@@ -362,6 +376,7 @@ export function ProjectViewer({ scene, glbUrl, runtimeRevision, token }: {
               settings={settings}
             >
               <BlueprintSettings settings={settings} />
+              <AgentsSettings settings={settings} />
             </SettingsPanel>
           )}
         </>

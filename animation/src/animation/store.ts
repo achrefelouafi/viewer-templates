@@ -44,6 +44,8 @@ type AnimationState = {
    * out behind `LookCurtain`, so this follows what the build wants a moment later.
    */
   appliedLook: 'default' | 'noir'
+  /** How many cursors the Agents template's crew has: the project's saved setting (5 by default). */
+  agents: number
 
   select: (template: TemplateId) => void
   play: () => void
@@ -58,6 +60,7 @@ type AnimationState = {
   /** The person moved the camera themselves: Zoom and Tilt show where it is now, without framing again. */
   followCamera: (zoom: number, tilt: number) => void
   setRanges: (zoom: [number, number], tilt: [number, number]) => void
+  setAgents: (agents: number) => void
 }
 
 export const useAnimationStore = create<AnimationState>((set, get) => ({
@@ -78,6 +81,7 @@ export const useAnimationStore = create<AnimationState>((set, get) => ({
   tiltRange: [5, 85],
   framingId: 0,
   appliedLook: 'default',
+  agents: 5,
 
   select: (template) => set({ template, status: 'playing', time: 0, seekTo: null, runId: get().runId + 1 }),
   play: () => {
@@ -101,6 +105,7 @@ export const useAnimationStore = create<AnimationState>((set, get) => ({
   },
   setSpeed: (speed) => set({ speed }),
   setCinematic: (cinematic) => set({ cinematic }),
+  setAgents: (agents) => set({ agents }),
   setZoom: (zoom) => set({ zoom, framingId: get().framingId + 1 }),
   setTilt: (tilt) => set({ tilt, framingId: get().framingId + 1 }),
   setRanges: (zoomRange, tiltRange) => {
