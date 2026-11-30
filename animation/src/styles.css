@@ -68,10 +68,11 @@
   --glass-on-ink: #ffffff;
 }
 
-/* Dark interface theme (src/hud/theme.ts sets data-hud-theme on <html>): the same glass, smoked. */
+/* Dark interface theme (src/hud/theme.ts sets data-hud-theme on <html>): solid panels in the
+   Customize panel's colour (--pascal-settings-bg below), not see-through glass. */
 html[data-hud-theme="dark"] {
-  --glass-bg: rgb(20 22 28 / 0.82);
-  --glass-bg-strong: rgb(24 26 33 / 0.94);
+  --glass-bg: #181a21;
+  --glass-bg-strong: #181a21;
   --glass-bg-subtle: rgb(255 255 255 / 0.05);
   --glass-bg-hover: rgb(255 255 255 / 0.085);
   --glass-border: rgb(255 255 255 / 0.1);
@@ -704,7 +705,7 @@ html[data-hud-theme="dark"] .code-chat-code {
   --pascal-settings-tab-shift: 0px;
 }
 html[data-hud-theme="dark"] {
-  --pascal-settings-bg: #181a21;
+  --pascal-settings-bg: var(--glass-bg);
 }
 :root .pascal-settings-tab-wrap {
   right: 64px;
