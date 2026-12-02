@@ -6,7 +6,8 @@ hover, doors and windows that open on click.
 
 It is a template: a standalone Vite, React and three.js project, meant to be forked and restyled.
 Ready bakes render as GLB files. Unbaked projects rebuild live from the published scene graph
-using `@pascal-app/core`, `@pascal-app/viewer` and `@pascal-app/nodes` (`^1.1.0`), loaded on demand.
+using `@pascal-app/core`, `@pascal-app/viewer` and `@pascal-app/nodes` (1.1.6) and the scene's
+plugins (pools, streets, generated models, optionally trees), all loaded on demand.
 
 ```bash
 npm install
@@ -20,14 +21,18 @@ instance (see `.env.example`).
 `VITE_PASCAL_SOURCE` selects `auto` (default: ready GLB, otherwise live), `baked` (require a
 ready GLB), or `live` (always rebuild). While baking, auto shows the live scene and checks every
 30 seconds, switching to the GLB when ready. The listing UI stays the same for both sources.
-The live view uses the runtime's untextured studio setup; relative assets resolve against
-`VITE_PASCAL_BASE_URL`.
+The live view draws the project's colours and textures under the runtime's daylight, with a
+**Color / Plain** switch for visitors (a manager can make Plain the default in Customize). It reads
+`artifact://` items (furniture, solar panels and other generated models) from the project's
+artifact route. Built-in materials and item models resolve against `VITE_PASCAL_ASSETS_URL`
+(default `VITE_PASCAL_BASE_URL`). Lawns, trees and flowers need `VITE_PASCAL_PLUGIN_TREES=1`;
+Pascal's hosted listing viewer turns it on.
 
 | Script | Does |
 | --- | --- |
 | `npm run dev` | Development server. |
 | `npm run build` | Static site in `dist/`, ready for Vercel, Cloudflare Pages or any static host. |
-| `npm run typecheck` | `tsc --noEmit`. |
+| `npm run typecheck` | `tsc --noEmit`, tolerating only unused symbols inside the pinned plugins' sources. |
 | `npm run test:e2e` | Builds, then runs the Playwright smoke against a mocked API. |
 | `npm run fixture` | Regenerates the test fixtures. |
 

@@ -36,7 +36,6 @@ jobs:
         if: matrix.template == 'pascal' || matrix.template == 'showcase' || matrix.template == 'immersive'
       # npm ls exits 1 for an empty filtered list; validate the JSON explicitly.
       - name: Verify editor and Next are absent
-        if: matrix.template != 'listing'
         run: |
           node --input-type=module <<'JS'
           import { spawnSync } from 'node:child_process'
@@ -98,8 +97,11 @@ jobs:
           cache-dependency-path: ${{ matrix.template }}/package-lock.json
       - if: env.VIEWER_ID != ''
         run: npm ci
+      # Pascal's own viewers draw lawns, trees and flowers; the templates keep trees opt-in.
       - if: env.VIEWER_ID != ''
         run: npm run build
+        env:
+          VITE_PASCAL_PLUGIN_TREES: '1'
       - if: env.VIEWER_ID != ''
         run: npx --yes @pascal-app/cli@1.1.6 viewer deploy dist --viewer "$VIEWER_ID"
         env:

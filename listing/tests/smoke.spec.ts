@@ -152,6 +152,55 @@ for (const status of ['none', 'failed', 'baking', 'ready']) {
   })
 }
 
+const UNBAKED = { status: 'none', bakeVersion: null, hash: null, lods: [] }
+
+test('reads artifact items from the project and switches between color and plain', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const hash = 'ab'.repeat(32)
+  const graph = structuredClone(liveGraph)
+  graph.nodes.item_fixture.asset.src = `artifact://${hash}`
+  await mockPascal(page, () => ({ body: sceneBody({ graph, bake: UNBAKED }) }))
+  const artifactReads: string[] = []
+  await page.route('https://editor.pascal.app/api/projects/*/artifacts/*', (route) => {
+    artifactReads.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ body: cube, contentType: 'model/gltf+json', headers: cors })
+  })
+  await page.goto('/?project=fixture-house')
+  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: 20_000 })
+  expect(artifactReads).toEqual([expect.stringMatching(new RegExp(`^/api/projects/[^/]+/artifacts/${hash}$`))])
+
+  const look = page.getByRole('group', { name: 'Look' })
+  await expect(look.getByRole('button', { name: 'Color' })).toHaveAttribute('aria-pressed', 'true')
+  await look.getByRole('button', { name: 'Plain' }).click()
+  await expect(look.getByRole('button', { name: 'Plain' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(look.getByRole('button', { name: 'Color' })).toHaveAttribute('aria-pressed', 'false')
+  expect(errors).toEqual([])
+})
+
+test('opens on the plain look a manager saved', async ({ page }) => {
+  await mockPascal(page, () => ({
+    body: sceneBody({
+      graph: liveGraph,
+      bake: UNBAKED,
+      settings: { viewerId: 'viewer_fixture', revision: 1, data: { v: 1, look: 'plain' }, canConfigure: false },
+    }),
+  }))
+  await mockLiveAssets(page)
+  await page.goto('/?project=fixture-house')
+  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Plain' }))
+    .toHaveAttribute('aria-pressed', 'true')
+})
+
+test('the baked view has no look switch', async ({ page }) => {
+  await mockPascal(page)
+  await page.goto('/?project=fixture-house')
+  await expectBakedReady(page)
+  await expect(page.getByRole('group', { name: 'Floors' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Look' })).toHaveCount(0)
+})
+
 test('polls while showing live, then switches to the ready bake', async ({ page }) => {
   test.setTimeout(60_000)
   await page.clock.install()

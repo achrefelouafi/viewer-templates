@@ -5,6 +5,14 @@ export const PASCAL_BASE_URL = (
   import.meta.env.VITE_PASCAL_BASE_URL || 'https://editor.pascal.app'
 ).replace(/\/+$/, '')
 
+/** Where the live view's built-in materials and item models come from; defaults to the API's. */
+export const PASCAL_ASSETS_URL = (
+  import.meta.env.VITE_PASCAL_ASSETS_URL || PASCAL_BASE_URL
+).replace(/\/+$/, '')
+
+/** `1` lets the live view draw lawns, trees and flowers (`@pascal-app/plugin-trees`). */
+export const PASCAL_PLUGIN_TREES = import.meta.env.VITE_PASCAL_PLUGIN_TREES === '1'
+
 /** Prefer the bake when available, or rebuild from the published graph. */
 export const PASCAL_SOURCE: 'auto' | 'baked' | 'live' =
   import.meta.env.VITE_PASCAL_SOURCE === 'baked' || import.meta.env.VITE_PASCAL_SOURCE === 'live'

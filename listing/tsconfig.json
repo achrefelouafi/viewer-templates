@@ -13,7 +13,11 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node"],
+    // The pinned trees render entry assumes Next-shaped image imports; Vite's are strings.
+    "paths": {
+      "@pascal-app/plugin-trees/render": ["./src/runtime/trees-render.d.ts"]
+    }
   },
   "include": ["src", "tests", "scripts", "vite.config.ts", "playwright.config.ts"]
 }

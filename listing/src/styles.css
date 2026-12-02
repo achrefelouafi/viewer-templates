@@ -130,7 +130,8 @@ code {
   color: var(--muted);
 }
 
-.levels {
+/* Bottom right: the look switch above the floors control. */
+.controls {
   position: absolute;
   right: 16px;
   bottom: 16px;
@@ -138,10 +139,26 @@ code {
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  gap: 12px;
+}
+
+.levels,
+.look {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.look {
+  flex-direction: row;
+}
+
+.look .button {
+  flex: 1;
 }
 
 .hint {

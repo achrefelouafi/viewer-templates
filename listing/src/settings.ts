@@ -3,7 +3,7 @@ import { parseSettings } from './pascal'
 
 /**
  * This template's viewer settings, saved per project by its managers (see AGENTS.md, Viewer
- * settings): `{ v: 1, opening: { camera: { position, target } } }`. Anything else saved under
+ * settings): `{ v: 1, opening: { camera: { position, target } }, look: 'color' | 'plain' }`. Anything else saved under
  * `data` (another build's settings) is kept as it is.
  */
 const Vec3 = z.tuple([z.number(), z.number(), z.number()])
@@ -19,6 +19,8 @@ const ListingSettingsSchema = z.looseObject({
   v: z.literal(1),
   // Each part falls back on its own: a bad camera opens on the default view.
   opening: z.catch(z.optional(z.object({ camera: z.catch(z.optional(OpeningCameraSchema), undefined) })), undefined),
+  // How the live view first draws the model; visitors can switch. Absent means color.
+  look: z.catch(z.optional(z.enum(['color', 'plain'])), undefined),
 })
 export type ListingSettings = z.infer<typeof ListingSettingsSchema>
 

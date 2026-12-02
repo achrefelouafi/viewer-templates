@@ -18,6 +18,8 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
  */
 function contentSecurityPolicy(env: Record<string, string>): Plugin {
   const apiOrigin = new URL(env.VITE_PASCAL_BASE_URL || 'https://editor.pascal.app').origin
+  // Built-in materials and item models for the live view; defaults to the API's origin.
+  const assetsOrigin = new URL(env.VITE_PASCAL_ASSETS_URL || env.VITE_PASCAL_BASE_URL || 'https://editor.pascal.app').origin
   const tokenOrigin = env.VITE_PASCAL_TOKEN_URL?.startsWith('http')
     ? [new URL(env.VITE_PASCAL_TOKEN_URL).origin]
     : []
@@ -30,7 +32,7 @@ function contentSecurityPolicy(env: Record<string, string>): Plugin {
     "worker-src 'self' blob:",
     // The live viewer fetches its default Draco and Basis decoders from these hosts, and
     // glTF loaders read embedded buffers through data: and blob: URLs.
-    `connect-src 'self' data: blob: https://www.gstatic.com https://cdn.jsdelivr.net ${[apiOrigin, ...tokenOrigin, ...assetOrigins].join(' ')}`,
+    `connect-src 'self' data: blob: https://www.gstatic.com https://cdn.jsdelivr.net ${[...new Set([apiOrigin, assetsOrigin, ...tokenOrigin, ...assetOrigins])].join(' ')}`,
     `img-src 'self' data: blob: https: ${assetOrigins.join(' ')}`,
     "style-src 'self'",
     "object-src 'none'",
@@ -53,6 +55,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   return {
     plugins: [react(), contentSecurityPolicy(env)],
-    build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
+    // The environment plugin's tree generator (ez-tree) is a ~4 MB lazy chunk, loaded only by scenes that use it.
+    build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
   }
 })

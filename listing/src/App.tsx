@@ -11,7 +11,7 @@ import {
 import { PASCAL_BASE_URL, PASCAL_TOKEN_URL, projectIdFromLocation } from './config'
 import { hasHandoffCallback } from './pascal/handoff'
 import { canSignIn, signIn, SignInUnavailable, listLevels, type PascalError, type SceneResponse } from './pascal'
-import { SettingsPanel, SettingsRow, SettingsSection, useViewerSettings } from './pascal-react'
+import { SettingsOptions, SettingsPanel, SettingsRow, SettingsSection, useViewerSettings } from './pascal-react'
 import { DEFAULT_SETTINGS, parseListingSettings, roundPose } from './settings'
 import { type ListingState, useListing } from './useListing'
 import { currentView } from './viewer/openingView'
@@ -88,6 +88,8 @@ function Scene({
   })
   // The opening view applies as the scene opens; a manager's later changes don't move the camera.
   const [opening] = useState(() => settings.value.opening?.camera)
+  // The saved look is where visitors start; the switch is theirs from there.
+  const [colored, setColored] = useState(() => settings.value.look !== 'plain')
 
   if (openError) {
     return (
@@ -123,6 +125,8 @@ function Scene({
             {live ? (
               <LiveViewer
                 scene={scene}
+                token={state.token}
+                colored={colored}
                 levelId={levelId}
                 opening={opening}
                 onError={handleError}
@@ -162,22 +166,37 @@ function Scene({
         </div>
       )}
 
-      {ready && levels.length > 1 ? (
-        <fieldset className="levels">
-          <legend className="sr-only">Floors</legend>
-          <LevelButton active={levelId === null} onClick={() => setLevelId(null)}>
-            All floors
-          </LevelButton>
-          {[...levels].reverse().map((level) => (
-            <LevelButton
-              active={levelId === level.id}
-              key={level.id}
-              onClick={() => setLevelId(level.id)}
-            >
-              {level.name}
-            </LevelButton>
-          ))}
-        </fieldset>
+      {ready && (live || levels.length > 1) ? (
+        <div className="controls">
+          {live ? (
+            <fieldset className="look">
+              <legend className="sr-only">Look</legend>
+              <LevelButton active={colored} onClick={() => setColored(true)}>
+                Color
+              </LevelButton>
+              <LevelButton active={!colored} onClick={() => setColored(false)}>
+                Plain
+              </LevelButton>
+            </fieldset>
+          ) : null}
+          {levels.length > 1 ? (
+            <fieldset className="levels">
+              <legend className="sr-only">Floors</legend>
+              <LevelButton active={levelId === null} onClick={() => setLevelId(null)}>
+                All floors
+              </LevelButton>
+              {[...levels].reverse().map((level) => (
+                <LevelButton
+                  active={levelId === level.id}
+                  key={level.id}
+                  onClick={() => setLevelId(level.id)}
+                >
+                  {level.name}
+                </LevelButton>
+              ))}
+            </fieldset>
+          ) : null}
+        </div>
       ) : null}
 
       {ready && hasOpenables ? <p className="hint">Click a door or window to open it</p> : null}
@@ -199,6 +218,22 @@ function Scene({
             </SettingsRow>
             <p className="pascal-settings-hint">Visitors open on this view, then move freely.</p>
           </SettingsSection>
+          {live ? (
+            <SettingsSection title="Look">
+              <SettingsRow label="Materials" value={settings.value.look === 'plain' ? 'Plain' : 'Color'}>
+                <SettingsOptions
+                  label="Materials"
+                  onChange={(look) => {
+                    settings.set((current) => ({ ...current, look }))
+                    setColored(look === 'color')
+                  }}
+                  options={[{ value: 'color', label: 'Color' }, { value: 'plain', label: 'Plain' }]}
+                  value={settings.value.look ?? 'color'}
+                />
+              </SettingsRow>
+              <p className="pascal-settings-hint">How the model first appears. Visitors can switch.</p>
+            </SettingsSection>
+          ) : null}
         </SettingsPanel>
       ) : null}
 

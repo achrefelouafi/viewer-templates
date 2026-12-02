@@ -4,7 +4,8 @@ A standalone web page that shows one published Pascal project in 3D: a baked 3D 
 studio light, a floors control, room names and areas on hover, and doors and windows that open on
 click. Unbaked projects rebuild live from the published graph. It reads Pascal's published scene
 API, anonymously or with a short-lived viewer credential. The live path uses the public
-`@pascal-app/core`, `@pascal-app/viewer` and `@pascal-app/nodes` packages at `^1.1.0`.
+`@pascal-app/core`, `@pascal-app/viewer` and `@pascal-app/nodes` packages pinned at `1.1.6`, and
+the six public render plugins pinned to audited commits (the same pins as `showcase`).
 
 It is a template: fork it, restyle it, add UI. This file tells you (or your agent) where things are
 and which rules to keep.
@@ -15,12 +16,13 @@ and which rules to keep.
 | --- | --- |
 | `src/pascal/` | The API client: the contract schema (`contract.ts`), `getScene` / `fetchGlb` with typed errors and signed-URL renewal (`client.ts`), read helpers (`graph.ts`), browser access resolution and PKCE (`access.ts`, `handoff.ts`), and `saveSettings` / `parseSettings` for viewer settings (`settings.ts`). No React and no three.js in here; keep it that way so it can move into an SDK unchanged. |
 | `src/pascal-react/` | Viewer settings for React: `useViewerSettings`, the Customize panel `SettingsPanel` (with `settings-panel.css`) and its field blocks `SettingsSection`, `SettingsRow`, `SettingsOptions`. React only, no three.js, nothing template-specific. |
-| `src/settings.ts` | This template's viewer settings: the opening view's schema and defaults. |
+| `src/settings.ts` | This template's viewer settings: the opening view and the live view's look, with their schema and defaults. |
 | `src/useListing.ts` | Loading flow: choose a ready bake or live graph; poll while baking. |
 | `src/App.tsx`, `src/styles.css` | Screens (loading, errors, access and Sign in with Pascal, no 3D file, WebGL unavailable) and the overlay UI. |
 | `src/viewer/Viewer.tsx` | The canvas: environment light, key light and shadow, camera framing (or the saved opening view), orbit controls. |
 | `src/viewer/OpeningCamera.tsx`, `openingView.ts` | Puts the camera on the saved opening view, and lets the Customize panel read the pose on screen. |
-| `src/viewer/LiveViewer.tsx` | Lazy live runtime: render plugin, read-only lease, graph/material hydration, readiness and listing interactions. |
+| `src/viewer/LiveViewer.tsx` | Lazy live runtime: prepares the scene (`src/runtime/`), sets the graph (again when a plugin arrives late), the color/plain look, readiness and listing interactions. |
+| `src/runtime/` | Live scene preparation, shared with `showcase`: `bootstrap.ts` (`prepareLiveScene`: read-only lease, library materials, artifact store, plugins), `artifacts.ts` (`artifact://` items through the project's artifact route; prefetched as blobs with a credential), `materials.ts`, `plugins.ts` (the plugin allowlist; trees behind `VITE_PASCAL_PLUGIN_TREES`), `plugin-loader.ts`, and `trees-render.d.ts` (a compiler-only type for the trees entry). |
 | `src/viewer/Model.tsx` | Parses the GLB, applies floor visibility, hover and click, plays door and window clips. |
 | `src/viewer/semantics.ts` | Maps GLB nodes to Pascal identities: floors, rooms, openables. |
 | `src/viewer/loaders.ts` | GLTFLoader with the meshopt decoder and KTX2 transcoder Pascal's files need. |
@@ -96,16 +98,25 @@ npm run dev            # http://localhost:5173/?project=<project id>
 | `VITE_PASCAL_SOURCE` | `auto` (default): ready bake or live rebuild; `baked`: require a ready bake; `live`: always rebuild. |
 | `VITE_PASCAL_PROJECT_ID` | Project shown when the address has no `?project=`. |
 | `VITE_PASCAL_ASSET_ORIGINS` | Storage hosts added to the CSP `connect-src`, default `https://*.supabase.co`. |
+| `VITE_PASCAL_ASSETS_URL` | Built-in materials and item models for the live view, default `VITE_PASCAL_BASE_URL`. |
+| `VITE_PASCAL_PLUGIN_TREES` | `1` adds the trees plugin (lawns, trees, flowers) to the allowlist. Off by default; Pascal's hosted listing viewer builds with it on. |
 
 All of them are build-time and public: Vite inlines `VITE_*` values into the bundle.
 
 In auto mode a baking project renders live immediately, polls every 30 seconds, then switches
 to the GLB when ready. Baked mode keeps the no-file/baking screens. Live mode never downloads
 the bake. Both renderers keep the listing overlays. The live runtime is dynamically imported;
-baked visitors do not load viewer/nodes. Register `renderPlugin` from `@pascal-app/nodes/render`
-before loading the graph, hold the core read-only lease until unmount, register `libraryMaterials`,
-and use `Viewer.onSceneReadyChange` for readiness. Relative assets use `VITE_PASCAL_BASE_URL`;
-storage configuration keeps the runtime default. Live uses the fixture's untextured studio setup.
+baked visitors do not load viewer/nodes. `prepareLiveScene` runs before the graph mounts: it
+registers `renderPlugin`'s kinds, holds the core read-only lease until unmount, registers
+`libraryMaterials`, configures the artifact store and waits up to 20 seconds for the scene's
+plugins. A plugin that arrives later sets the graph again so its nodes draw; kinds no plugin draws
+are skipped with one console warning per kind. A plugin loads only when the scene uses one of its
+kinds and lists it as installed. Use `Viewer.onSceneReadyChange` for readiness. Relative assets use
+`VITE_PASCAL_ASSETS_URL`.
+
+The live view opens in color (textures on, the runtime's daylight) or plain (untextured studio
+look), from the saved `look` setting; the bottom-right **Color / Plain** switch is the visitor's.
+The baked view has no switch: the GLB carries its own materials.
 
 Checks:
 
@@ -121,7 +132,8 @@ Pascal account. `npm run fixture` regenerates `tests/fixtures/` (needs KTX-Softw
 `TOKTX=/path/to/toktx`); the fixture is a small two-floor house with a KTX2 texture, a door clip and
 meshopt compression, like a real bake.
 `live-scene.json` and `cube.gltf` are the standalone live-viewer fixture: the smoke mocks their
-asset reads and checks scene readiness, rendered pixels, and the baking-to-ready transition.
+asset reads and checks scene readiness, rendered pixels, the baking-to-ready transition, an
+`artifact://` item read through the project's artifact route, and the look switch.
 
 ## Open from Pascal
 
@@ -220,7 +232,8 @@ rules:
 ## Viewer settings
 
 A project's managers customise how this viewer presents their project, from inside the viewer, and
-every later visitor gets it. This template's one setting is the opening view.
+every later visitor gets it. This template's settings are the opening view and, for the live
+view, its look.
 
 - **Per project and viewer.** Saved by Pascal under (project, viewer), outside the scene graph and
   any version; duplicating a project does not copy them. Pascal's own `/viewer/<id>` has none.
@@ -301,8 +314,9 @@ radio-group semantics, arrow keys) and buttons with `className="pascal-settings-
 listed in `src/pascal-react/settings-panel.css` (set in `styles.css` here, placed clear of the
 floor buttons), never with a backdrop blur over the canvas.
 
-This template stores `{ "v": 1, "opening": { "camera": { "position": [x, y, z], "target": [x, y, z] } } }`
-(`src/settings.ts`). The panel's **Opening view** section shows the camera as "Custom" or "Default
+This template stores `{ "v": 1, "opening": { "camera": { "position": [x, y, z], "target": [x, y, z] } }, "look": "color" | "plain" }`
+(`src/settings.ts`). The panel's **Look** section (live view only) sets how the model first
+appears; absent means color, and visitors can still switch. The panel's **Opening view** section shows the camera as "Custom" or "Default
 (frames the house)"; **Use current view** copies the camera into the draft and **Clear** drops
 `opening`; the manager keeps navigating freely. The opening view is applied once, as the scene
 opens: visitors, and the manager on reload, open there. Without one, or with an invalid one, the
@@ -436,9 +450,12 @@ Cloudflare Pages).
 - Never put a Pascal API key or account session in the browser bundle. `VITE_*` variables and
   everything in `src/` ship to every visitor. Public projects read anonymously; private projects
   use the registered Pascal handoff or your own server's short-lived token endpoint.
-- Keep the template installable from this folder using published npm dependencies. Import the
-  Pascal runtime only inside the lazy live path, and use `@pascal-app/nodes/render`, not the
-  editor entry.
+- Keep the template installable from this folder. Pascal's packages are exact npm pins; the
+  render plugins are pinned to audited git commits, never resolved from scene data. `.npmrc` sets
+  `legacy-peer-deps` because the plugins still declare editor peers and old core ranges; render
+  peers are explicit dependencies, and CI checks `@pascal-app/editor` and Next are not installed.
+  Import the Pascal runtime only inside the lazy live path, use `@pascal-app/nodes/render` and the
+  plugins' `/render` entries, never an editor entry.
 - Keep `src/pascal/` free of React and three.js, and `src/pascal-react/` free of three.js and
   of anything template-specific. CI checks both are identical across the templates that have them.
 - Keep the CSP in `vite.config.ts` in step with what the page loads. The decoders need

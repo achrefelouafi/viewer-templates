@@ -1,23 +1,19 @@
 import {
-  acquireSceneReadOnlyLease,
   emitter,
-  loadPlugin,
+  initSpatialGridSync,
   nodeMechanism,
   type NodeEvent,
-  registerLibraryMaterials,
   sceneRegistry,
   toggleMechanism,
-  unregisterLibraryMaterials,
   useScene,
 } from '@pascal-app/core'
-import { renderPlugin } from '@pascal-app/nodes/render'
-import { configureViewer, useViewer, Viewer } from '@pascal-app/viewer'
+import { useViewer, Viewer } from '@pascal-app/viewer'
 import { OrbitControls } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import { Vector3 } from 'three'
-import { PASCAL_BASE_URL } from '../config'
 import { findAncestorOfType, type SceneResponse, zoneArea, zoneContains, zoneInfo } from '../pascal'
+import { prepareLiveScene, type PreparedLiveScene } from '../runtime/bootstrap'
 import type { OpeningCamera as OpeningPose } from '../settings'
 import { OpeningCamera, ViewReader } from './OpeningCamera'
 import type { RoomHover } from './semantics'
@@ -25,7 +21,11 @@ import type { RoomHover } from './semantics'
 type SceneInput = Parameters<ReturnType<typeof useScene.getState>['setScene']>
 type LiveViewerProps = {
   scene: SceneResponse
+  /** The credential the scene was read with: private projects' item models need it too. */
+  token?: string
   levelId: string | null
+  /** Colours and textures, or the plain white model. */
+  colored: boolean
   /** The saved opening view; without it the runtime's default camera. */
   opening?: OpeningPose
   onError: (error: unknown) => void
@@ -33,32 +33,32 @@ type LiveViewerProps = {
   onSceneReadyChange: (ready: boolean) => void
 }
 
-configureViewer({ assetsBaseUrl: PASCAL_BASE_URL })
 const DEFAULT_TARGET: [number, number, number] = [0, 1, 0]
-const pluginReady = loadPlugin(renderPlugin)
 
-export function LiveViewer({ scene, levelId, opening, onError, onHover, onSceneReadyChange }: LiveViewerProps) {
-  const [loaded, setLoaded] = useState<SceneResponse | null>(null)
+export function LiveViewer({
+  scene, token, levelId, colored, opening, onError, onHover, onSceneReadyChange,
+}: LiveViewerProps) {
+  const [prepared, setPrepared] = useState<{ scene: SceneResponse; setup: PreparedLiveScene['setup'] } | null>(null)
+  // A plugin that arrives after the deadline bumps this, and the graph is set again to draw it.
+  const [revision, setRevision] = useState(0)
+  const loaded = prepared?.scene ?? null
 
+  // Artifact store, library materials and the scene's plugins come first: a node whose kind or
+  // model is missing when the graph mounts does not draw later on its own.
   useEffect(() => {
-    let cancelled = false
-    let release: (() => void) | undefined
-    // The API keeps kind-specific data loose; core migrates it when loading.
-    const graph = scene.graph as unknown as {
-      nodes: SceneInput[0]
-      rootNodeIds: SceneInput[1]
-    } & NonNullable<SceneInput[2]>
-    const materials = scene.libraryMaterials as Parameters<typeof registerLibraryMaterials>[0]
+    const controller = new AbortController()
+    let runtime: PreparedLiveScene | undefined
     onSceneReadyChange(false)
-    void pluginReady.then(() => {
-      if (cancelled) return
-      release = acquireSceneReadOnlyLease()
-      registerLibraryMaterials(materials)
-      useScene.getState().setScene(graph.nodes, graph.rootNodeIds, {
-        materials: graph.materials,
-        collections: graph.collections,
-        installedPlugins: graph.installedPlugins,
-      })
+    prepareLiveScene({
+      projectId: scene.project.id,
+      graph: scene.graph,
+      libraryMaterials: scene.libraryMaterials,
+      token,
+      signal: controller.signal,
+      onLate: () => setRevision((value) => value + 1),
+    }).then((result) => {
+      if (controller.signal.aborted) return result.dispose()
+      runtime = result
       const viewer = useViewer.getState()
       viewer.resetSelection()
       viewer.setCameraMode('perspective')
@@ -66,17 +66,29 @@ export function LiveViewer({ scene, levelId, opening, onError, onHover, onSceneR
       viewer.setWallMode('up')
       viewer.setShowGrid(false)
       viewer.setShowMeasurements(false)
-      viewer.setTextures(false)
-      setLoaded(scene)
-    }).catch((error: unknown) => !cancelled && onError(error))
+      // Rooms show as hover labels, not drawn zone fills.
+      viewer.setShowZones(false)
+      setPrepared({ scene, setup: result.setup })
+    }).catch((error: unknown) => !controller.signal.aborted && onError(error))
     return () => {
-      cancelled = true
-      if (release) {
-        unregisterLibraryMaterials(materials.map((material) => material.id))
-        release()
-      }
+      controller.abort()
+      runtime?.dispose()
     }
-  }, [scene, onError, onSceneReadyChange])
+  }, [scene, token, onError, onSceneReadyChange])
+
+  useEffect(() => {
+    if (!prepared) return
+    // The API keeps kind-specific data loose; core migrates it when loading.
+    const graph = prepared.scene.graph as unknown as { nodes: SceneInput[0]; rootNodeIds: SceneInput[1] }
+    useScene.getState().setScene(graph.nodes, graph.rootNodeIds, prepared.setup)
+    // Keeps items and walls seated on their slabs.
+    return initSpatialGridSync()
+  }, [prepared, revision])
+  useEffect(() => () => useScene.getState().unloadScene(), [])
+
+  useEffect(() => {
+    useViewer.getState().setTextures(colored)
+  }, [colored])
 
   useEffect(() => {
     if (loaded !== scene) return
@@ -133,12 +145,14 @@ export function LiveViewer({ scene, levelId, opening, onError, onHover, onSceneR
 
   if (loaded !== scene) return null
   return (
+    // Daylight and post-processing stay on (the runtime's defaults): the color look's daylight
+    // draws nothing without post-processing, and color without daylight hit a WebGPU shader error
+    // in the runtime's light sprites on this template's test project.
     <Viewer
-      daylight={false}
-      defaultRender={{ textures: false }}
-      disablePostFx
+      defaultRender={{ shading: 'rendered', textures: colored }}
       onRenderError={onError}
       onSceneReadyChange={onSceneReadyChange}
+      renderContext="viewer"
       sceneReadyKey={`${scene.project.id}:${scene.revision.version}`}
       selectionManager="custom"
     >
