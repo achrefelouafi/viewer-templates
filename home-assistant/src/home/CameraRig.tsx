@@ -21,9 +21,20 @@ export function CameraRig({ device, group, home }: { device: HomeDevice | null; 
   const flying = useRef(0)
   const wantPos = useMemo(() => new THREE.Vector3(), [])
   const wantTgt = useMemo(() => new THREE.Vector3(), [])
+  /** Where the camera was before it went to a device (a room, say): where Back brings it. */
+  const before = useRef<CameraView | null>(null)
 
   useEffect(() => {
     if (device) {
+      // from one device to the next keeps the view from before the first; mid-flight, where it was going
+      const c = controls.current
+      if (!before.current && c) {
+        const moving = flying.current > 0
+        before.current = {
+          position: (moving ? wantPos : camera.position).clone(),
+          target: (moving ? wantTgt : c.target).clone(),
+        }
+      }
       const [x, y, z] = device.anchor.position
       const a = device.anchor.rotationY
       // stand in front of it, a little to the side and above, further back for ceiling fittings
@@ -31,13 +42,18 @@ export function CameraRig({ device, group, home }: { device: HomeDevice | null; 
       const side = a + 0.45
       wantTgt.set(x, device.anchor.mount === 'ceiling' ? y - 0.9 : y - 0.2, z)
       wantPos.set(x + Math.cos(side) * dist, Math.max(y, 1.2) + 1.1, z - Math.sin(side) * dist)
+    } else if (before.current) {
+      // back from a device: to the view it was opened from, not the whole home
+      wantPos.copy(before.current.position)
+      wantTgt.copy(before.current.target)
+      before.current = null
     } else {
       wantPos.copy(home.position)
       wantTgt.copy(home.target)
     }
     flying.current = 1.4
     invalidate()
-  }, [device, home, wantPos, wantTgt, invalidate])
+  }, [device, home, camera, wantPos, wantTgt, invalidate])
 
   useEffect(() => {
     const c = controls.current
@@ -63,6 +79,8 @@ export function CameraRig({ device, group, home }: { device: HomeDevice | null; 
       if (!pose) return
       wantPos.set(...pose.position)
       wantTgt.set(...pose.target)
+      // framed while a device is open (another room picked): leaving the device stays on this
+      if (before.current) before.current = { position: wantPos.clone(), target: wantTgt.clone() }
       flying.current = 1.4
       invalidate()
     }
