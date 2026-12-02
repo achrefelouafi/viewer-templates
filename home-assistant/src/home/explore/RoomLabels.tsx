@@ -2,7 +2,7 @@ import { useViewer } from '@pascal-app/viewer'
 import type { ViewerSource } from '@pascal-app/viewer/ui'
 import { Html } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { useRoomHover } from './roomHover'
 
@@ -10,6 +10,34 @@ import { useRoomHover } from './roomHover'
 const DOT_Y = 0.05
 /** How high over its floor a room's label stands, above the walls, in metres. */
 const LABEL_Y = 3.6
+/** Space kept between two labels on screen, in pixels. */
+const GAP = 4
+/** How far a label may climb over the others (px) before it shrinks instead. */
+const MAX_LIFT = 72
+/** A crowded label's size, against its full size. */
+const SMALL = 0.78
+/** How much of the way to its new place a label goes each frame: it glides, never jumps. */
+const EASE = 0.25
+
+type Rect = { l: number; r: number; t: number; b: number }
+/** Where a label is drawn now, easing toward where the layout wants it. */
+type Placement = { lift: number; scale: number; small: boolean }
+
+/**
+ * How far up (px) a label of `w` × `h` whose bottom middle is at (`x`, `y`) must climb to clear
+ * the labels already placed: up past each one in its way, until none is.
+ */
+function climb(x: number, y: number, w: number, h: number, placed: readonly Rect[]): number {
+  const l = x - w / 2
+  const r = x + w / 2
+  let b = y
+  for (let guard = 0; guard <= placed.length; guard++) {
+    const hit = placed.find((p) => l < p.r + GAP && r > p.l - GAP && b > p.t - GAP && b - h < p.b + GAP)
+    if (!hit) break
+    b = hit.t - GAP
+  }
+  return y - b
+}
 
 type ZoneNode = { id: string; type: string; name?: string; parentId?: string | null; polygon?: [number, number][] | { points?: [number, number][] } }
 type Room = { id: string; name: string; centre: [number, number]; polygon: [number, number][] }
@@ -63,6 +91,35 @@ export function RoomLabels({ source, roomId, onPick }: { source: ViewerSource; r
   const lines = useRef(new Map<string, SVGLineElement>())
   const dots = useRef(new Map<string, SVGCircleElement>())
   const scratch = useMemo(() => ({ v: new THREE.Vector3() }), [])
+  const invalidate = useThree((s) => s.invalidate)
+  /** Each label's size at full scale, kept by a ResizeObserver: never read from the layout in a frame. */
+  const sizes = useRef(new Map<string, { w: number; h: number }>())
+  const placements = useRef(new Map<string, Placement>())
+  const observer = useMemo(
+    () =>
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver((entries) => {
+            for (const entry of entries) {
+              const id = (entry.target as HTMLElement).dataset.room
+              const box = entry.borderBoxSize?.[0]
+              if (id && box) sizes.current.set(id, { w: box.inlineSize, h: box.blockSize })
+            }
+            invalidate()
+          }),
+    [invalidate],
+  )
+  useEffect(() => () => observer?.disconnect(), [observer])
+  const sizeOf = (id: string, pill: HTMLElement) => {
+    let known = sizes.current.get(id)
+    if (!known) {
+      // once, before the observer has reported
+      known = { w: pill.offsetWidth, h: pill.offsetHeight }
+      sizes.current.set(id, known)
+    }
+    return known
+  }
+  const hovered = useRoomHover((s) => s.id)
 
   useFrame(({ camera }) => {
     const level = levelId ? source.objectFor(levelId) : undefined
@@ -75,33 +132,69 @@ export function RoomLabels({ source, roomId, onPick }: { source: ViewerSource; r
     }
     // a room whose middle is off the screen (behind the camera, or zoomed past) has no label
     const onScreen = (d: { x: number; y: number; front: boolean }) => d.front && d.x >= 0 && d.x <= width && d.y >= 0 && d.y <= height
+
+    type Shown = { room: Room; pill: HTMLButtonElement; foot: { x: number; y: number }; head: { x: number; y: number }; w: number; h: number; first: boolean }
+    const shown: Shown[] = []
     for (const room of rooms) {
       const pill = pills.current.get(room.id)
-      const line = lines.current.get(room.id)
-      const dot = dots.current.get(room.id)
       if (!pill) continue
       const foot = toScreen(room.centre[0], DOT_Y, room.centre[1])
       const head = toScreen(room.centre[0], LABEL_Y, room.centre[1])
       if (!onScreen(foot) || !head.front) {
-        hide(pill, line, dot)
+        hide(pill, lines.current.get(room.id), dots.current.get(room.id))
+        placements.current.delete(room.id)
         continue
       }
-      // the label's bottom middle on the stick's top
-      pill.style.transform = `translate(${head.x - pill.offsetWidth / 2}px, ${head.y - pill.offsetHeight}px)`
-      pill.style.visibility = 'visible'
+      const { w, h } = sizeOf(room.id, pill)
+      shown.push({ room, pill, foot, head, w, h, first: room.id === roomId || room.id === hovered })
+    }
+
+    // The picked (or pointed at) label keeps its place; the others from the bottom of the screen up,
+    // the nearest rooms first. Each climbs over the labels already placed, and one that would climb
+    // too far shrinks instead (and grows back once there is room again).
+    shown.sort((a, b) => Number(b.first) - Number(a.first) || b.head.y - a.head.y)
+    const placed: Rect[] = []
+    let moving = false
+    for (const s of shown) {
+      const now = placements.current.get(s.room.id) ?? { lift: 0, scale: 1, small: false }
+      let lift = climb(s.head.x, s.head.y, s.w, s.h, placed)
+      const small = !s.first && (now.small ? lift > MAX_LIFT * 0.6 : lift > MAX_LIFT)
+      if (small) lift = climb(s.head.x, s.head.y, s.w * SMALL, s.h * SMALL, placed)
+      const scale = small ? SMALL : 1
+      const w = s.w * scale
+      const h = s.h * scale
+      const bottom = s.head.y - lift
+      placed.push({ l: s.head.x - w / 2, r: s.head.x + w / 2, t: bottom - h, b: bottom })
+
+      // glide toward that place
+      const next: Placement = { lift: now.lift + (lift - now.lift) * EASE, scale: now.scale + (scale - now.scale) * EASE, small }
+      if (Math.abs(lift - next.lift) < 0.5) next.lift = lift
+      if (Math.abs(scale - next.scale) < 0.005) next.scale = scale
+      if (next.lift !== lift || next.scale !== scale) moving = true
+      placements.current.set(s.room.id, next)
+
+      const top = s.head.y - next.lift
+      // the label's bottom middle on the stick's top, scaled about its own top left corner
+      s.pill.style.transformOrigin = '0 0'
+      s.pill.style.transform = `translate(${s.head.x - (s.w * next.scale) / 2}px, ${top - s.h * next.scale}px) scale(${next.scale})`
+      s.pill.style.visibility = 'visible'
+      const line = lines.current.get(s.room.id)
       if (line) {
-        line.setAttribute('x1', String(head.x))
-        line.setAttribute('y1', String(head.y))
-        line.setAttribute('x2', String(foot.x))
-        line.setAttribute('y2', String(foot.y))
+        line.setAttribute('x1', String(s.head.x))
+        line.setAttribute('y1', String(top))
+        line.setAttribute('x2', String(s.foot.x))
+        line.setAttribute('y2', String(s.foot.y))
         line.style.visibility = 'visible'
       }
+      const dot = dots.current.get(s.room.id)
       if (dot) {
-        dot.setAttribute('cx', String(foot.x))
-        dot.setAttribute('cy', String(foot.y))
+        dot.setAttribute('cx', String(s.foot.x))
+        dot.setAttribute('cy', String(s.foot.y))
         dot.style.visibility = 'visible'
       }
     }
+    // the viewer draws on demand: ask for the frames the glide needs
+    if (moving) invalidate()
   })
 
   if (!levelId || !rooms.length) return null
@@ -126,7 +219,16 @@ export function RoomLabels({ source, roomId, onPick }: { source: ViewerSource; r
             name={room.name}
             onPick={onPick}
             picked={room.id === roomId}
-            pillRef={(el) => (el ? pills.current.set(room.id, el) : pills.current.delete(room.id))}
+            pillRef={(el) => {
+              const before = pills.current.get(room.id)
+              if (before && before !== el) observer?.unobserve(before)
+              if (el) {
+                pills.current.set(room.id, el)
+                observer?.observe(el)
+              } else {
+                pills.current.delete(room.id)
+              }
+            }}
             roomId={room.id}
           />
         ))}
@@ -171,6 +273,7 @@ function RoomPill({ roomId, name, picked, onPick, pillRef }: {
       onPointerLeave={() => {
         if (useRoomHover.getState().id === roomId) useRoomHover.getState().set(null)
       }}
+      data-room={roomId}
       ref={pillRef}
       // placed by the frame loop; hidden until then
       style={{ visibility: 'hidden' }}
