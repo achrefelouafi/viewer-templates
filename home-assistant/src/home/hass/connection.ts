@@ -6,13 +6,14 @@ import {
   createConnection,
   ERR_CANNOT_CONNECT,
   ERR_INVALID_AUTH,
+  genClientId,
   genExpires,
   getAuth,
   subscribeEntities,
 } from 'home-assistant-js-websocket'
 import { create } from 'zustand'
 import type { HassEntities } from '../entities'
-import { takeHassCallback } from './callback'
+import { type HassCallback, isSignInMessage, POPUP_FLAG, SIGNIN_MESSAGE, takeHassCallback } from './callback'
 
 /* The viewer's connection to the visitor's own Home Assistant: its sign-in (Home Assistant's own
    login page, which hands back a key), the live states of every entity, and the area each one is
@@ -158,6 +159,54 @@ async function finishSignIn(code: string, state: string): Promise<AuthData> {
   if (!res.ok) throw new Error(`Home Assistant refused the sign-in (${res.status}). Connect again.`)
   const tokens = (await res.json()) as Omit<AuthData, 'hassUrl' | 'clientId' | 'expires'>
   return { ...tokens, hassUrl: decoded.hassUrl, clientId: decoded.clientId, expires: genExpires(tokens.expires_in) }
+}
+
+const base64Url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+/**
+ * Home Assistant's login address for a sign-in window, built as the library builds its own
+ * (state, and PKCE when Home Assistant offers it, kept where `finishSignIn` looks), but coming
+ * back marked as a window rather than to this page.
+ */
+async function signInAddress(hassUrl: string): Promise<{ url: string; state: string }> {
+  const clientId = genClientId()
+  let state = btoa(JSON.stringify({ hassUrl, clientId }))
+  let challenge: string | null = null
+  const pkce = await fetch(`${hassUrl}/.well-known/oauth-authorization-server`)
+    .then(async (r) => r.ok && ((await r.json()) as { code_challenge_methods_supported?: string[] })
+      .code_challenge_methods_supported?.includes('S256') === true)
+    .catch(() => false)
+  if (pkce && crypto.subtle) {
+    const verifier = base64Url(crypto.getRandomValues(new Uint8Array(64)))
+    const nonce = base64Url(crypto.getRandomValues(new Uint8Array(32)))
+    challenge = base64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
+    state = btoa(JSON.stringify({ hassUrl, clientId, nonce }))
+    sessionStorage.setItem(`hass_oauth_state_${nonce}`, JSON.stringify({ codeVerifier: verifier, state }))
+  }
+  const url = new URL(`${hassUrl}/auth/authorize`)
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('redirect_uri', `${location.origin}${location.pathname}?auth_callback=1&${POPUP_FLAG}=1`)
+  url.searchParams.set('client_id', clientId)
+  url.searchParams.set('state', state)
+  if (challenge) {
+    url.searchParams.set('code_challenge', challenge)
+    url.searchParams.set('code_challenge_method', 'S256')
+  }
+  return { url: url.href, state }
+}
+
+/** A small window in front of the viewer, or null when the browser blocks it. */
+function openSignInWindow(): Window | null {
+  const width = 480
+  const height = 680
+  const left = Math.round(window.screenX + (window.outerWidth - width) / 2)
+  const top = Math.round(window.screenY + (window.outerHeight - height) / 2)
+  try {
+    return window.open('about:blank', SIGNIN_MESSAGE, `popup,width=${width},height=${height},left=${left},top=${top}`)
+  } catch {
+    return null
+  }
 }
 
 type Registry = {
@@ -312,6 +361,9 @@ async function readIcons(connection: Connection, platforms: string[]): Promise<H
 
 let resuming: Promise<void> | null = null
 let unsubscribe: (() => void) | null = null
+/** The state of the sign-in window this tab opened, until its code comes back. */
+let awaiting: string | null = null
+let listening = false
 
 export const useHass = create<HassState>((set, get) => {
   const open = async (auth: Auth) => {
@@ -376,6 +428,35 @@ export const useHass = create<HassState>((set, get) => {
     }
   }
 
+  /** Trades a sign-in's code for a key and connects, whether it came back in a window or to this page. */
+  const finish = async (back: HassCallback) => {
+    set({ status: 'connecting', error: null })
+    try {
+      const data = await finishSignIn(back.code, back.state)
+      saveTokens(data)
+      await open(new Auth(data, saveTokens))
+    } catch (failure) {
+      set({ status: 'error', error: explain(failure, sessionStorage.getItem(PENDING_KEY) ?? get().hassUrl) })
+    }
+  }
+
+  /** Hears the sign-in window, from the opener link or the channel; only the sign-in this tab started. */
+  const listenForSignIn = () => {
+    if (listening) return
+    listening = true
+    const take = (data: unknown) => {
+      if (!isSignInMessage(data) || !awaiting || data.state !== awaiting) return
+      awaiting = null
+      void finish(data)
+    }
+    window.addEventListener('message', (ev) => {
+      if (ev.origin === location.origin) take(ev.data)
+    })
+    try {
+      new BroadcastChannel(SIGNIN_MESSAGE).onmessage = (ev) => take(ev.data)
+    } catch { /* no BroadcastChannel: the opener link alone */ }
+  }
+
   return {
     status: 'idle',
     hassUrl: localStorage.getItem(URL_KEY) ?? '',
@@ -392,18 +473,9 @@ export const useHass = create<HassState>((set, get) => {
 
     resume: () => {
       resuming ??= (async () => {
+        // a full-page sign-in (when the window was blocked) comes back to this page
         const back = takeHassCallback()
-        if (back) {
-          set({ status: 'connecting', error: null })
-          try {
-            const data = await finishSignIn(back.code, back.state)
-            saveTokens(data)
-            await open(new Auth(data, saveTokens))
-          } catch (failure) {
-            set({ status: 'error', error: explain(failure, sessionStorage.getItem(PENDING_KEY) ?? get().hassUrl) })
-          }
-          return
-        }
+        if (back) return finish(back)
         const saved = loadTokens()
         if (saved) await open(new Auth(saved, saveTokens))
       })()
@@ -422,13 +494,37 @@ export const useHass = create<HassState>((set, get) => {
         set({ status: 'error', error: 'This viewer is on https, so your Home Assistant must be too (a browser will not mix them).' })
         return
       }
+      // opened now, still inside the click: a window opened after an await is blocked
+      const popup = openSignInWindow()
       localStorage.setItem(URL_KEY, hassUrl)
       sessionStorage.setItem(PENDING_KEY, hassUrl)
       saveTokens(null)
       set({ status: 'redirecting', error: null, hassUrl })
-      // no key stored: the library sends the page to Home Assistant's login, and comes back here
-      await getAuth({ hassUrl, loadTokens: async () => null, saveTokens }).catch((failure: unknown) =>
-        set({ status: 'error', error: explain(failure, hassUrl) }))
+      if (!popup) {
+        // blocked: the library sends this page to Home Assistant's login, and it comes back here
+        await getAuth({ hassUrl, loadTokens: async () => null, saveTokens }).catch((failure: unknown) =>
+          set({ status: 'error', error: explain(failure, hassUrl) }))
+        return
+      }
+      listenForSignIn()
+      try {
+        const { url, state } = await signInAddress(hassUrl)
+        awaiting = state
+        popup.location.href = url
+        popup.focus()
+      } catch (failure) {
+        popup.close()
+        set({ status: 'error', error: explain(failure, hassUrl) })
+        return
+      }
+      // closed before signing in: the form comes back (a code that still arrives is still taken)
+      const watch = window.setInterval(() => {
+        if (!popup.closed) return
+        window.clearInterval(watch)
+        window.setTimeout(() => {
+          if (get().status === 'redirecting') set({ status: 'idle' })
+        }, 1000)
+      }, 500)
     },
 
     disconnect: () => {

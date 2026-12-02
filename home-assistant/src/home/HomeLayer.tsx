@@ -321,7 +321,7 @@ function ConnectCard({ home }: { home: HomeLayer }) {
         >
           <div className="grid gap-1">
             <b className="font-medium">Connect Home Assistant</b>
-            <span className="text-muted-foreground text-xs">Your Home Assistant's address, as you open it in this browser. You sign in on its own page.</span>
+            <span className="text-muted-foreground text-xs">Your Home Assistant's address, as you open it in this browser. You sign in on its own page, in a window that opens.</span>
           </div>
           <input
             aria-label="Home Assistant address"
@@ -334,7 +334,7 @@ function ConnectCard({ home }: { home: HomeLayer }) {
           <p aria-live="polite" className="min-h-4 text-[#ff4d4f] text-xs" role="alert">{error}</p>
           <div className="flex justify-end gap-2">
             <Button className="rounded-full" disabled={busy || !address.trim()} size="sm" type="submit">
-              {status === 'redirecting' ? 'Opening sign-in…' : status === 'connecting' ? 'Connecting…' : 'Sign in'}
+              {status === 'redirecting' ? 'Signing in…' : status === 'connecting' ? 'Connecting…' : 'Sign in'}
             </Button>
           </div>
         </form>
