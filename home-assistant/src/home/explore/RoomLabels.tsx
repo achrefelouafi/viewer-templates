@@ -119,7 +119,6 @@ export function RoomLabels({ source, roomId, onPick }: { source: ViewerSource; r
     }
     return known
   }
-  const hovered = useRoomHover((s) => s.id)
 
   useFrame(({ camera }) => {
     const level = levelId ? source.objectFor(levelId) : undefined
@@ -133,7 +132,7 @@ export function RoomLabels({ source, roomId, onPick }: { source: ViewerSource; r
     // a room whose middle is off the screen (behind the camera, or zoomed past) has no label
     const onScreen = (d: { x: number; y: number; front: boolean }) => d.front && d.x >= 0 && d.x <= width && d.y >= 0 && d.y <= height
 
-    type Shown = { room: Room; pill: HTMLButtonElement; foot: { x: number; y: number }; head: { x: number; y: number }; w: number; h: number; first: boolean }
+    type Shown = { room: Room; pill: HTMLButtonElement; foot: { x: number; y: number }; head: { x: number; y: number }; w: number; h: number }
     const shown: Shown[] = []
     for (const room of rooms) {
       const pill = pills.current.get(room.id)
@@ -146,19 +145,20 @@ export function RoomLabels({ source, roomId, onPick }: { source: ViewerSource; r
         continue
       }
       const { w, h } = sizeOf(room.id, pill)
-      shown.push({ room, pill, foot, head, w, h, first: room.id === roomId || room.id === hovered })
+      shown.push({ room, pill, foot, head, w, h })
     }
 
-    // The picked (or pointed at) label keeps its place; the others from the bottom of the screen up,
-    // the nearest rooms first. Each climbs over the labels already placed, and one that would climb
-    // too far shrinks instead (and grows back once there is room again).
-    shown.sort((a, b) => Number(b.first) - Number(a.first) || b.head.y - a.head.y)
+    // From the bottom of the screen up, the nearest rooms first. Each climbs over the labels already
+    // placed, and one that would climb too far shrinks instead (and grows back once there is room
+    // again). Where the labels are only: pointing at one or picking it never moves it out from
+    // under the pointer, nor shuffles the others.
+    shown.sort((a, b) => b.head.y - a.head.y)
     const placed: Rect[] = []
     let moving = false
     for (const s of shown) {
       const now = placements.current.get(s.room.id) ?? { lift: 0, scale: 1, small: false }
       let lift = climb(s.head.x, s.head.y, s.w, s.h, placed)
-      const small = !s.first && (now.small ? lift > MAX_LIFT * 0.6 : lift > MAX_LIFT)
+      const small = (now.small ? lift > MAX_LIFT * 0.6 : lift > MAX_LIFT)
       if (small) lift = climb(s.head.x, s.head.y, s.w * SMALL, s.h * SMALL, placed)
       const scale = small ? SMALL : 1
       const w = s.w * scale
