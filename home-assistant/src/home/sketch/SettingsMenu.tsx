@@ -1,5 +1,6 @@
 import { Box, EyeOff, Moon, Settings, Sparkles, Square, Sun, Volume2, VolumeX } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type RenderQualityChoice, useViewer } from '@pascal-app/viewer'
 import { useSoundsOn } from '../sound'
 import { choosePlanEdges, chooseTheme, chooseUiStyle, isDark, planEdges, type UiStyle, uiStyle } from '../../theme'
 
@@ -29,6 +30,9 @@ export function SettingsMenu({ className = '' }: { className?: string }) {
   const [open, setOpen] = useState(false)
   const { dark, style, edges } = useLook()
   const [sounds, setSounds] = useSoundsOn()
+  // Pascal's own quality tiers, as the immersive viewer offers them: Auto follows the device
+  const quality = useViewer((s) => s.renderQuality)
+  const qualityChoice = useViewer((s) => s.renderQualityChoice)
   const root = useRef<HTMLDivElement>(null)
 
   // a click elsewhere or Escape closes the panel
@@ -72,6 +76,11 @@ export function SettingsMenu({ className = '' }: { className?: string }) {
             <Option active={!edges} icon={<EyeOff className="h-3.5 w-3.5" />} label="Hidden" onClick={() => choosePlanEdges(false)} />
             <Option active={edges} icon={<Box className="h-3.5 w-3.5" />} label="Shown" onClick={() => choosePlanEdges(true)} />
           </Choice>
+          <Choice columns={4} detail={qualityChoice === 'auto' ? `Auto (${quality})` : quality} label="Quality">
+            {QUALITIES.map((q) => (
+              <Option active={qualityChoice === q.id} key={q.id} label={q.label} onClick={() => useViewer.getState().setRenderQuality(q.id)} />
+            ))}
+          </Choice>
           <Choice label="Sounds">
             <Option active={sounds} icon={<Volume2 className="h-3.5 w-3.5" />} label="On" onClick={() => setSounds(true)} />
             <Option active={!sounds} icon={<VolumeX className="h-3.5 w-3.5" />} label="Off" onClick={() => setSounds(false)} />
@@ -94,16 +103,26 @@ export function SettingsMenu({ className = '' }: { className?: string }) {
 
 const pick = (style: UiStyle) => chooseUiStyle(style)
 
-function Choice({ label, children }: { label: string; children: ReactNode }) {
+const QUALITIES: readonly { id: RenderQualityChoice; label: string }[] = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+]
+
+function Choice({ label, detail, columns = 2, children }: { label: string; detail?: string; columns?: 2 | 4; children: ReactNode }) {
   return (
     <fieldset className="mt-3 first-of-type:mt-0">
-      <legend className="mb-1.5 text-muted-foreground text-xs">{label}</legend>
-      <div className="grid grid-cols-2 gap-1 rounded-full bg-accent p-1">{children}</div>
+      <legend className="mb-1.5 flex w-full justify-between text-muted-foreground text-xs">
+        {label}
+        {detail && <span className="font-mono text-[10px] capitalize">{detail}</span>}
+      </legend>
+      <div className={`grid ${columns === 4 ? 'grid-cols-4' : 'grid-cols-2'} gap-1 rounded-full bg-accent p-1`}>{children}</div>
     </fieldset>
   )
 }
 
-function Option({ active, icon, label, onClick }: { active: boolean; icon: ReactNode; label: string; onClick: () => void }) {
+function Option({ active, icon, label, onClick }: { active: boolean; icon?: ReactNode; label: string; onClick: () => void }) {
   return (
     <button
       aria-pressed={active}
@@ -113,7 +132,7 @@ function Option({ active, icon, label, onClick }: { active: boolean; icon: React
       onClick={onClick}
       type="button"
     >
-      <span aria-hidden="true">{icon}</span>
+      {icon && <span aria-hidden="true">{icon}</span>}
       {label}
     </button>
   )
