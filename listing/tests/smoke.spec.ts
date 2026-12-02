@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
-import { cors, GLB_URL, mockPascal, sceneBody } from './pascal-mocks'
+import { cors, GLB_URL, mockPascal, sceneBody, LIVE_READY_TIMEOUT, LIVE_TEST_TIMEOUT } from './pascal-mocks'
 
 const fixtures = new URL('./fixtures/', import.meta.url)
 const liveGraph = JSON.parse(readFileSync(new URL('live-scene.json', fixtures), 'utf8'))
@@ -135,6 +135,7 @@ async function mockLiveAssets(page: Page) {
 
 for (const status of ['none', 'failed', 'baking', 'ready']) {
   test(`rebuilds the graph live when bake status is ${status} with no LODs`, async ({ page }) => {
+    test.setTimeout(LIVE_TEST_TIMEOUT)
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('console', (message) => message.type() === 'error' && errors.push(message.text()))
@@ -143,7 +144,7 @@ for (const status of ['none', 'failed', 'baking', 'ready']) {
     }))
     await mockLiveAssets(page)
     await page.goto('/?project=fixture-house')
-    await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: LIVE_READY_TIMEOUT })
     await expect(page.getByRole('heading', { name: 'Fixture house' })).toBeVisible()
     await expect(page.locator('canvas')).toBeVisible()
     expect(await canvasColours(page)).toBeGreaterThan(50)
@@ -155,6 +156,7 @@ for (const status of ['none', 'failed', 'baking', 'ready']) {
 const UNBAKED = { status: 'none', bakeVersion: null, hash: null, lods: [] }
 
 test('reads artifact items from the project and switches between color and plain', async ({ page }) => {
+  test.setTimeout(LIVE_TEST_TIMEOUT)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   const hash = 'ab'.repeat(32)
@@ -167,7 +169,7 @@ test('reads artifact items from the project and switches between color and plain
     return route.fulfill({ body: cube, contentType: 'model/gltf+json', headers: cors })
   })
   await page.goto('/?project=fixture-house')
-  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: LIVE_READY_TIMEOUT })
   expect(artifactReads).toEqual([expect.stringMatching(new RegExp(`^/api/projects/[^/]+/artifacts/${hash}$`))])
 
   const look = page.getByRole('group', { name: 'Look' })
@@ -179,6 +181,7 @@ test('reads artifact items from the project and switches between color and plain
 })
 
 test('opens on the plain look a manager saved', async ({ page }) => {
+  test.setTimeout(LIVE_TEST_TIMEOUT)
   await mockPascal(page, () => ({
     body: sceneBody({
       graph: liveGraph,
@@ -188,7 +191,7 @@ test('opens on the plain look a manager saved', async ({ page }) => {
   }))
   await mockLiveAssets(page)
   await page.goto('/?project=fixture-house')
-  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: LIVE_READY_TIMEOUT })
   await expect(page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Plain' }))
     .toHaveAttribute('aria-pressed', 'true')
 })
@@ -202,7 +205,7 @@ test('the baked view has no look switch', async ({ page }) => {
 })
 
 test('polls while showing live, then switches to the ready bake', async ({ page }) => {
-  test.setTimeout(60_000)
+  test.setTimeout(LIVE_TEST_TIMEOUT)
   await page.clock.install()
   const calls = await mockPascal(page, (n) => ({
     body: n === 1
@@ -211,7 +214,7 @@ test('polls while showing live, then switches to the ready bake', async ({ page 
   }))
   await mockLiveAssets(page)
   await page.goto('/?project=fixture-house')
-  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: LIVE_READY_TIMEOUT })
   await page.clock.fastForward(30_000)
   await expect(page.locator('main[data-source="baked"][data-scene-ready="true"]')).toBeVisible()
   expect(calls).toEqual({ scene: 2, glb: 1 })

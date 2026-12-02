@@ -11,6 +11,14 @@ export const cors = {
   'access-control-allow-headers': 'Authorization, Content-Type',
 }
 
+/**
+ * How long a live scene may take to report ready. The color look (daylight and post-processing)
+ * renders in software on CI's GPU-less runners: about 15 s on a laptop's CPU, longer there.
+ */
+export const LIVE_READY_TIMEOUT = 90_000
+/** Per-test budget for a test that waits for a live scene. */
+export const LIVE_TEST_TIMEOUT = 150_000
+
 export function sceneBody(overrides: { expiresAt?: string; bake?: object; graph?: object; settings?: unknown } = {}) {
   const expiresAt = overrides.expiresAt ?? new Date(Date.now() + 10 * 60_000).toISOString()
   return JSON.stringify({

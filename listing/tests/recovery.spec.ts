@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
-import { cors, mockPascal, sceneBody } from './pascal-mocks'
+import { cors, mockPascal, sceneBody, LIVE_READY_TIMEOUT, LIVE_TEST_TIMEOUT } from './pascal-mocks'
 
 const fixtures = new URL('./fixtures/', import.meta.url)
 const liveGraph = JSON.parse(readFileSync(new URL('live-scene.json', fixtures), 'utf8'))
@@ -384,7 +384,7 @@ test('a public fallback after the exchange keeps the validated return path: unre
 })
 
 test('a mid-session downgrade clears Customize, cancels the pending save and reads the public scene', async ({ page, baseURL }) => {
-  test.setTimeout(60_000)
+  test.setTimeout(LIVE_TEST_TIMEOUT)
   await page.clock.install()
   await mockPascal(page)
   await registry(page)
@@ -419,7 +419,7 @@ test('a mid-session downgrade clears Customize, cancels the pending save and rea
   page.on('requestfailed', (request) => { if (request.url().includes('/viewer-settings') && request.method() === 'PUT') failedPuts.push(request.failure()?.errorText ?? '') })
   await seedCredential(page)
   await page.goto(configureEntry)
-  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: LIVE_READY_TIMEOUT })
   await expect(page.getByRole('heading', { name: 'Manager draft house' })).toBeVisible()
   const panel = page.getByRole('region', { name: 'Customize' })
   await expect(panel).toBeVisible()
