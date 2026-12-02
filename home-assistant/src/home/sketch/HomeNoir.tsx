@@ -793,16 +793,25 @@ function surfaceFor(kit: Kit, role: NoirRole): THREE.Material {
   return role === 'wall' ? kit.wall : role === 'item' ? kit.item : role === 'floor' ? kit.floor : kit.glass
 }
 
+/** Whether the wireframe draws furniture and floors: only while a room is picked, or fading. */
+type Ghosting = { on: boolean }
+
 /**
  * Puts the tour's surface on a mesh and keeps it there: Pascal and its plugins assign materials of
  * their own whenever they like (the pool its water, every frame), and an assignment now only
  * updates the material given back on unmount.
+ *
+ * Furniture and floors show their own material while no room is picked: the whole home is in
+ * colour then, and Pascal batches only meshes whose material is opaque and visible. Behind the
+ * wireframe's surface (hidden or see-through), every piece would draw on its own, thousands of
+ * draws a frame, and the camera would crawl.
  */
-function pinMaterial(mesh: THREE.Mesh, surface: THREE.Material, saved: MeshStash) {
+function pinMaterial(mesh: THREE.Mesh, surface: THREE.Material, saved: MeshStash, ghosting: Ghosting) {
+  const own = saved.role === 'item' || saved.role === 'floor'
   Object.defineProperty(mesh, 'material', {
     configurable: true,
     enumerable: true,
-    get: () => surface,
+    get: () => (own && !ghosting.on ? saved.material : surface),
     set: (next: THREE.Material | THREE.Material[]) => {
       if (!isTourMaterial(next)) saved.material = next
     },
@@ -835,6 +844,32 @@ function lookOf(material: THREE.Material): string {
 
 const looksOf = (source: THREE.Material | THREE.Material[]) => (Array.isArray(source) ? source.map(lookOf).join('|') : lookOf(source))
 
+const _reach = new THREE.Box3()
+/** How far past a room's outline a mesh may reach and still count as in it (m): a wall's thickness. */
+const REACH_SLACK = 0.3
+
+/**
+ * Whether a mesh's bounds reach into a room: over its outline's bounds, within its storey. Generous
+ * on purpose: a copy shown for nothing costs one draw, a copy hidden by mistake is a hole.
+ */
+function reaches(mesh: THREE.Mesh, room: DevelopRoom): boolean {
+  // an instanced mesh's geometry bounds say nothing about where its instances are
+  if ((mesh as THREE.InstancedMesh).isInstancedMesh) return true
+  const geometry = mesh.geometry
+  if (!geometry.boundingBox) geometry.computeBoundingBox()
+  if (!geometry.boundingBox) return true
+  mesh.updateWorldMatrix(true, false)
+  const box = _reach.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld)
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (const [x, z] of room.outline) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x)
+    z0 = Math.min(z0, z); z1 = Math.max(z1, z)
+  }
+  return box.max.x >= x0 - REACH_SLACK && box.min.x <= x1 + REACH_SLACK
+    && box.max.z >= z0 - REACH_SLACK && box.min.z <= z1 + REACH_SLACK
+    && box.max.y >= room.floorY - REACH_SLACK && box.min.y <= room.floorY + room.height + REACH_SLACK
+}
+
 /**
  * The copy's layers: its mesh's. A mesh Pascal draws through a batch (floors, items) sits on the
  * batch layer only, which the camera never draws: its copy goes on the scene layer, or it would be a hole.
@@ -865,6 +900,8 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
     moving: new Map<string, number>(),
     elapsed: 0,
   })
+  // off until a room is picked: the home starts in colour
+  const ghosting = useRef<Ghosting>({ on: false }).current
 
   // The Noir theme and Pascal's ink edges; the viewer's own look comes back on unmount. Set on the
   // store directly, so nothing is written to the visitor's saved preferences.
@@ -955,7 +992,7 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
             edge: null,
           }
           meshes.set(ground, saved)
-          pinMaterial(ground, kit.ground, saved)
+          pinMaterial(ground, kit.ground, saved, ghosting)
         }
         return
       }
@@ -994,7 +1031,7 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
       meshes.set(mesh, saved)
       const uncopied = (mesh as { isBatchedMesh?: boolean }).isBatchedMesh || (mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh
       const surface = uncopied && (role === 'item' || role === 'floor') ? kit.solid[role] : surfaceFor(kit, role)
-      pinMaterial(mesh, kit.moving(surface, motion), saved)
+      pinMaterial(mesh, kit.moving(surface, motion), saved, ghosting)
       mesh.castShadow = false
       mesh.receiveShadow = role === 'floor'
     })
@@ -1072,6 +1109,9 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
     weight: 0,
     /** The room let go (slot 1), fading out. */
     left: 0,
+    leftRoom: null as DevelopRoom | null,
+    /** Which copies draw now (`copyShown`), as a key: they are sorted again when it changes. */
+    shown: '',
     /** How coloured the rest of the home is: 1 with no room picked. */
     rest: 1,
     copies: new Map<THREE.Mesh, { copy: THREE.Mesh; source: THREE.Material | THREE.Material[]; look: string }>(),
@@ -1118,6 +1158,8 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
       copy.renderOrder = mesh.renderOrder
       copy.castShadow = false
       copy.receiveShadow = saved.receiveShadow
+      // with no room picked the mesh draws in its own colours itself (`pinMaterial`)
+      copy.visible = copyShown(mesh)
       dress(copy, saved.material)
       mesh.add(copy)
       copies.set(mesh, { copy, source: saved.material, look: looksOf(saved.material) })
@@ -1172,6 +1214,7 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
         if (f.room) {
           shiftRoomSlot()
           f.left = f.weight
+          f.leftRoom = f.room
         }
         f.room = next
         // it starts as coloured as it already is: no jump
@@ -1186,8 +1229,30 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
     roomInk.rest.value = smooth(f.rest)
     picked.weight.value = smooth(f.weight)
     left.weight.value = smooth(f.left)
-    kit.ghosts(f.rest < 1 || f.left > 0)
+    const ghosts = f.rest < 1 || f.left > 0
+    kit.ghosts(ghosts)
+    // a room picked: the meshes take the wireframe's surface and the copies draw the colour;
+    // the whole home in colour again: the meshes draw it themselves, and Pascal can batch them
+    ghosting.on = ghosts
+    const shown = `${ghosts}|${f.rest > 0}|${f.room?.id ?? ''}|${f.left > 0 ? (f.leftRoom?.id ?? '') : ''}`
+    if (shown !== f.shown) {
+      f.shown = shown
+      for (const [mesh, { copy }] of f.copies) copy.visible = copyShown(mesh)
+      invalidate()
+    }
     if (f.rest + f.weight + f.left !== before) invalidate()
+  }
+
+  /**
+   * Whether a mesh's colour copy draws: while the whole home fades every one does, and once only
+   * the picked room (and the one let go) is in colour, only those reaching into it. The others
+   * would draw nothing, each in a draw of its own.
+   */
+  const copyShown = (mesh: THREE.Mesh) => {
+    const f = fade.current
+    if (!ghosting.on) return false
+    if (f.rest > 0) return true
+    return Boolean((f.room && reaches(mesh, f.room)) || (f.left > 0 && f.leftRoom && reaches(mesh, f.leftRoom)))
   }
 
   // The copies go with the wireframe.
