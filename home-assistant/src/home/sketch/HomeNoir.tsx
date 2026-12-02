@@ -343,6 +343,8 @@ type MeshStash = {
   edge: THREE.LineSegments | null
   /** The wireframe's surface pinned on it (`pinMaterial`). */
   surface?: THREE.Material
+  /** Its wireframe surface drawn on its own while it is in one of Pascal's batches (`syncMembers`). */
+  ghost?: THREE.Mesh | null
 }
 
 type NodeOwner = {
@@ -919,13 +921,15 @@ function copyLayers(mesh: THREE.Object3D): number {
  * @param hide node kinds to leave out of the drawing altogether (the lab has no ceilings)
  * @param room the zone the visitor picked: it develops into its own colours
  */
-export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
+export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarmed }: {
   source: ViewerSource
   keep: ReadonlySet<string>
   hide?: ReadonlySet<string>
   room?: string | null
   /** Whether the viewer has finished loading the scene: the room view's materials are built then. */
   ready?: boolean
+  /** Called once those are built (the loader waits for it). */
+  onWarmed?: () => void
 }) {
   const { scene, invalidate, gl } = useThree()
   const dark = useDarkTheme()
@@ -938,6 +942,8 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
   const kit = useMemo(() => createKit(PALETTES[document.documentElement.classList.contains('dark') ? 'noir' : 'paper']), [])
   const stash = useRef({
     meshes: new Map<THREE.Mesh, MeshStash>(),
+    /** Linked devices' meshes (kept in their colours), and each one's own draw while batched (`syncMembers`). */
+    kept: new Map<THREE.Mesh, THREE.Mesh | null>(),
     hidden: new Map<THREE.Object3D, boolean>(),
     /** Doors and windows in motion, and how many frames more to watch each. */
     moving: new Map<string, number>(),
@@ -1054,7 +1060,9 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
       }
       if (materialIsInvisibleHitbox(mesh.material) || !mesh.visible || isTourMaterial(mesh.material)) return
       // Home Assistant's things keep their colours: connected nodes, and all that isn't the graph's.
-      if (ownership(mesh, owners, keepRef.current) !== 'graph') return
+      const owned = ownership(mesh, owners, keepRef.current)
+      if (owned === 'kept' && !(mesh as { isBatchedMesh?: boolean }).isBatchedMesh && !stash.current.kept.has(mesh)) stash.current.kept.set(mesh, null)
+      if (owned !== 'graph') return
       // what the plan leaves out (ceilings): its surface draws nothing. Never `visible = false`: Pascal
       // hangs a ceiling's items (the fans) under its mesh, and they would vanish with it
       const kind = hide?.size ? ownerKind(mesh, owners) : null
@@ -1072,8 +1080,10 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
         edge: addEdges(mesh, role, motion),
       }
       meshes.set(mesh, saved)
-      const uncopied = (mesh as { isBatchedMesh?: boolean }).isBatchedMesh || (mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh
-      const surface = uncopied && (role === 'item' || role === 'floor') ? kit.solid[role] : surfaceFor(kit, role)
+      // Pascal's batches step aside while a room is picked: each piece in them draws itself then (`syncMembers`)
+      const batch = (mesh as { isBatchedMesh?: boolean }).isBatchedMesh && (role === 'item' || role === 'floor')
+      const skinned = (mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh && (role === 'item' || role === 'floor')
+      const surface = batch ? kit.none : skinned ? kit.solid[role] : surfaceFor(kit, role)
       pinMaterial(mesh, kit.moving(surface, motion), saved, ghosting)
       mesh.castShadow = false
       mesh.receiveShadow = role === 'floor'
@@ -1082,6 +1092,8 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
   }
 
   const restore = (mesh: THREE.Mesh, saved: MeshStash) => {
+    saved.ghost?.removeFromParent()
+    saved.ghost = null
     saved.edge?.removeFromParent()
     saved.edge?.geometry.dispose()
     unpinMaterial(mesh, saved)
@@ -1097,6 +1109,8 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
     return () => {
       for (const [mesh, saved] of state.meshes) restore(mesh, saved)
       state.meshes.clear()
+      for (const keeper of state.kept.values()) keeper?.removeFromParent()
+      state.kept.clear()
       for (const [obj, visible] of state.hidden) obj.visible = visible
       state.hidden.clear()
       kit.dispose()
@@ -1107,7 +1121,10 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
 
   // A new set of connected nodes: give theirs back, and restyle the rest again.
   useEffect(() => {
-    const { meshes } = stash.current
+    const { meshes, kept } = stash.current
+    // which meshes are linked devices is found again by the scan
+    for (const keeper of kept.values()) keeper?.removeFromParent()
+    kept.clear()
     const owners = buildLiveOwnerMap(liveSource.current.nodes as unknown as Record<string, NodeLike | undefined>)
     for (const [mesh, saved] of [...meshes]) {
       if (saved.role === 'ground' || ownership(mesh, owners, keep) === 'graph') continue
@@ -1198,10 +1215,14 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
   useEffect(() => () => clearTimeout(warmLater.current), [])
   // The scene loaded: the viewer now draws it through its post-processing, whose pipelines are
   // not the ones built while it loaded. Warm up once more.
+  const onWarmedRef = useRef(onWarmed)
+  onWarmedRef.current = onWarmed
+  const readyWarm = useRef(false)
   useEffect(() => {
     if (!ready) return
     const id = setTimeout(() => {
       fade.current.warm = WARM_FRAMES
+      readyWarm.current = true
       invalidate()
     }, WARM_SETTLE_MS)
     return () => clearTimeout(id)
@@ -1258,6 +1279,56 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
     copy.geometry = Array.isArray(source) ? mesh.geometry : listView(mesh.geometry)
   }
 
+  /**
+   * Pascal draws most furniture through batches, one material each, which can be neither the
+   * wireframe outside a picked room nor nothing inside it. So while a room is picked (and while
+   * warming up) the batches step aside (`kit.none`) and each piece in one draws itself: furniture
+   * its wireframe surface, masked out where the room is in colour (the colour copies fill it), a
+   * linked device its own colours. As a list of one material, so Pascal never batches these.
+   */
+  const syncMembers = (shown = ghosting.on || fade.current.warm > 0) => {
+    const { meshes, kept } = stash.current
+    const batched = (mesh: THREE.Mesh) => !!mesh.parent && mesh.layers.isEnabled(BATCHED_LAYER) && !mesh.layers.isEnabled(SCENE_LAYER)
+    const sync = (mesh: THREE.Mesh, own: THREE.Mesh | null | undefined, material: THREE.Material | THREE.Material[]): THREE.Mesh | null => {
+      if (!batched(mesh)) {
+        own?.removeFromParent()
+        return null
+      }
+      const list = Array.isArray(material) ? material : [material]
+      const geometry = Array.isArray(material) ? mesh.geometry : listView(mesh.geometry)
+      let draw = own
+      if (!draw || draw.parent !== mesh) {
+        draw?.removeFromParent()
+        draw = new THREE.Mesh(geometry, list)
+        draw.raycast = NO_RAYCAST
+        draw.userData = { __tourNoir: true }
+        draw.layers.set(SCENE_LAYER)
+        draw.castShadow = false
+        draw.receiveShadow = mesh.receiveShadow
+        draw.renderOrder = mesh.renderOrder
+        draw.frustumCulled = mesh.frustumCulled
+        mesh.add(draw)
+      }
+      if (draw.geometry !== geometry) draw.geometry = geometry
+      if ((draw.material as THREE.Material[])[0] !== list[0] || (draw.material as THREE.Material[]).length !== list.length) draw.material = list
+      draw.visible = shown
+      return draw
+    }
+    for (const [mesh, saved] of meshes) {
+      if ((saved.role !== 'item' && saved.role !== 'floor') || !saved.surface) continue
+      saved.ghost = sync(mesh, saved.ghost, saved.surface)
+    }
+    // a linked device draws in Pascal's material (not pinned: `mesh.material` is its own)
+    for (const [mesh, keeper] of kept) {
+      if (!mesh.parent) {
+        keeper?.removeFromParent()
+        kept.delete(mesh)
+        continue
+      }
+      kept.set(mesh, sync(mesh, keeper, mesh.material))
+    }
+  }
+
   /** Copies the furniture and floors that have none yet. */
   const copyColour = () => {
     const { copies } = fade.current
@@ -1290,6 +1361,8 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
       mesh.add(copy)
       copies.set(mesh, { copy, source: saved.material, look: looksOf(saved.material) })
     }
+    // what Pascal batched draws itself while a room is picked
+    syncMembers()
     // and the wireframe's surfaces on the kinds of mesh not seen yet
     warmSurfaces()
     // While the home loads, the viewer may not draw it yet, and a warm-up then builds nothing:
@@ -1372,6 +1445,11 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
     // only a frame that drew the warm-up counts (none is drawn while the home loads)
     if (warming && warmDrawn.current) f.warm--
     warmDrawn.current = false
+    // the warm-up after the scene was ready is done: the loader can go
+    if (readyWarm.current && f.warm === 0) {
+      readyWarm.current = false
+      onWarmedRef.current?.()
+    }
     kit.ghosts(ghosts || warming)
     warmer.visible = warming
     // warmed: the stand-ins go, the specks stay for the next warm-up
@@ -1384,6 +1462,7 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
       f.shown = shown
       // warming, every copy draws: with no room picked it looks exactly as the mesh under it
       for (const [mesh, { copy }] of f.copies) copy.visible = warming || copyShown(mesh)
+      syncMembers(ghosts || warming)
       invalidate()
     }
     // the viewer draws on demand: ask for the frames the warm-up needs

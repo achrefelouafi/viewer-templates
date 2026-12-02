@@ -29,6 +29,9 @@ import { SettingsMenu } from './sketch/SettingsMenu'
 type SetSceneArgs = Parameters<ReturnType<typeof useScene.getState>['setScene']>
 type Graph = Parameters<typeof publishedSceneSetup>[0]
 
+/** The longest the loader waits for the room view's warm-up after the scene is ready (ms). */
+const WARM_WAIT_MS = 20_000
+
 /** Looking down on the whole plan from the south-east, as the lab's opening view does. */
 function viewOf(areas: Area[]): CameraView {
   if (!areas.length) return { position: new THREE.Vector3(13, 15, 19), target: new THREE.Vector3(0, 0.4, 0) }
@@ -46,6 +49,19 @@ export function HomeProjectViewer({ scene, runtimeRevision }: { scene: SceneResp
   const graph = useMemo(() => ({ ...scene.graph, installedPlugins: pluginInstallStateOf(scene.graph).installedPlugins }) as unknown as Graph, [scene.graph])
   const [mounted, setMounted] = useState(false)
   const [sceneReady, setSceneReady] = useState(false)
+  // The loader stays up until the room view's materials are built (`HomeNoir`'s warm-up): built
+  // after it, they froze the home for seconds just as it showed, and on the first room picked.
+  const [warmed, setWarmed] = useState(false)
+  const onWarmed = useCallback(() => setWarmed(true), [])
+  useEffect(() => {
+    if (!sceneReady) {
+      setWarmed(false)
+      return
+    }
+    // never kept waiting: the home shows anyway after this long
+    const id = setTimeout(() => setWarmed(true), WARM_WAIT_MS)
+    return () => clearTimeout(id)
+  }, [sceneReady])
 
   // the lab's settings: walls up and midday light; light or dark only swaps the ink
   useEffect(() => {
@@ -73,18 +89,20 @@ export function HomeProjectViewer({ scene, runtimeRevision }: { scene: SceneResp
 
   return (
     <main className="relative h-full overflow-hidden" data-state={sceneReady ? 'ready' : 'loading'}>
-      {mounted && <HomeStage ownerName={project.owner?.displayName ?? null} projectId={project.id} title={project.name || 'Home'} sceneReady={sceneReady} onSceneReady={setSceneReady} sceneKey={`${project.id}:${runtimeRevision}`} />}
-      {!sceneReady && <SceneLoader className="bg-background" fullScreen />}
+      {mounted && <HomeStage ownerName={project.owner?.displayName ?? null} projectId={project.id} title={project.name || 'Home'} sceneReady={sceneReady} onSceneReady={setSceneReady} onWarmed={onWarmed} sceneKey={`${project.id}:${runtimeRevision}`} />}
+      {!(sceneReady && warmed) && <SceneLoader className="bg-background" fullScreen />}
     </main>
   )
 }
 
-function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, sceneKey }: {
+function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, onWarmed, sceneKey }: {
   projectId: string
   ownerName: string | null
   title: string
   sceneReady: boolean
   onSceneReady: (ready: boolean) => void
+  /** The room view's materials are built: the loader can go. */
+  onWarmed: () => void
   sceneKey: string
 }) {
   const nodes = useScene((s) => s.nodes)
@@ -219,7 +237,7 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
         {/* each room of the floor shown, named on the plan: a label picks its room */}
         {labels && <RoomLabels onPick={pickRoomLabel} roomId={roomId} source={source} />}
         {/* the guided tour's wireframe over everything but what Home Assistant drives and the picked room, and their effects */}
-        <HomeScene home={home} layer={layer} onPress={press} pins={pins} ready={sceneReady} room={roomId} selected={selected} />
+        <HomeScene home={home} layer={layer} onPress={press} pins={pins} onWarmed={onWarmed} ready={sceneReady} room={roomId} selected={selected} />
       </Viewer>
 
       <div className="contents" style={cardPlace}>
