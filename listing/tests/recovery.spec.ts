@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
-import { cors, mockPascal, sceneBody, LIVE_READY_TIMEOUT, LIVE_TEST_TIMEOUT } from './pascal-mocks'
+import { cors, mockPascal, sceneBody, LIVE_READY_TIMEOUT, LIVE_TEST_TIMEOUT, PLAIN } from './pascal-mocks'
 
 const fixtures = new URL('./fixtures/', import.meta.url)
 const liveGraph = JSON.parse(readFileSync(new URL('live-scene.json', fixtures), 'utf8'))
@@ -393,7 +393,8 @@ test('a mid-session downgrade clears Customize, cancels the pending save and rea
   // The manager's read is the live graph; the public one the ready bake, so nothing can be reused.
   const named = (name: string, canConfigure: boolean) => {
     const body = JSON.parse(canConfigure
-      ? sceneBody({ graph: liveGraph, bake: baking, settings: settings(true) })
+      // The plain look: the light live render path (see PLAIN in pascal-mocks).
+      ? sceneBody({ graph: liveGraph, bake: baking, settings: { ...settings(true), revision: 1, data: PLAIN.data } })
       : sceneBody({ settings: settings(false) }))
     return JSON.stringify({ ...body, project: { ...body.project, name } })
   }

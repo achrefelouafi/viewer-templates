@@ -12,12 +12,15 @@ export const cors = {
 }
 
 /**
- * How long a live scene may take to report ready. The color look (daylight and post-processing)
- * renders in software on CI's GPU-less runners: about 15 s on a laptop's CPU, longer there.
+ * How long a live scene may take to report ready. Live tests open on the plain look (`PLAIN`): no
+ * daylight, about 6 s in software rendering on a laptop. The color look (daylight) takes about 15 s
+ * there and is too slow for CI's GPU-less runners, where it also starves the other worker.
  */
-export const LIVE_READY_TIMEOUT = 90_000
+export const LIVE_READY_TIMEOUT = 60_000
 /** Per-test budget for a test that waits for a live scene. */
-export const LIVE_TEST_TIMEOUT = 150_000
+export const LIVE_TEST_TIMEOUT = 120_000
+/** Viewer settings with the plain look saved: the light live render path for tests. */
+export const PLAIN = { viewerId: 'viewer_fixture', revision: 1, data: { v: 1, look: 'plain' }, canConfigure: false }
 
 export function sceneBody(overrides: { expiresAt?: string; bake?: object; graph?: object; settings?: unknown } = {}) {
   const expiresAt = overrides.expiresAt ?? new Date(Date.now() + 10 * 60_000).toISOString()

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
-import { cors, GLB_URL, mockPascal, sceneBody, LIVE_READY_TIMEOUT, LIVE_TEST_TIMEOUT } from './pascal-mocks'
+import { cors, GLB_URL, mockPascal, sceneBody, LIVE_READY_TIMEOUT, LIVE_TEST_TIMEOUT, PLAIN } from './pascal-mocks'
 
 const fixtures = new URL('./fixtures/', import.meta.url)
 const liveGraph = JSON.parse(readFileSync(new URL('live-scene.json', fixtures), 'utf8'))
@@ -140,7 +140,7 @@ for (const status of ['none', 'failed', 'baking', 'ready']) {
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('console', (message) => message.type() === 'error' && errors.push(message.text()))
     const calls = await mockPascal(page, () => ({
-      body: sceneBody({ graph: liveGraph, bake: { status, bakeVersion: null, hash: null, lods: [] } }),
+      body: sceneBody({ graph: liveGraph, bake: { status, bakeVersion: null, hash: null, lods: [] }, settings: PLAIN }),
     }))
     await mockLiveAssets(page)
     await page.goto('/?project=fixture-house')
@@ -155,14 +155,14 @@ for (const status of ['none', 'failed', 'baking', 'ready']) {
 
 const UNBAKED = { status: 'none', bakeVersion: null, hash: null, lods: [] }
 
-test('reads artifact items from the project and switches between color and plain', async ({ page }) => {
+test('reads artifact items from the project and switches between plain and color', async ({ page }) => {
   test.setTimeout(LIVE_TEST_TIMEOUT)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   const hash = 'ab'.repeat(32)
   const graph = structuredClone(liveGraph)
   graph.nodes.item_fixture.asset.src = `artifact://${hash}`
-  await mockPascal(page, () => ({ body: sceneBody({ graph, bake: UNBAKED }) }))
+  await mockPascal(page, () => ({ body: sceneBody({ graph, bake: UNBAKED, settings: PLAIN }) }))
   const artifactReads: string[] = []
   await page.route('https://editor.pascal.app/api/projects/*/artifacts/*', (route) => {
     artifactReads.push(new URL(route.request().url()).pathname)
@@ -172,28 +172,30 @@ test('reads artifact items from the project and switches between color and plain
   await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: LIVE_READY_TIMEOUT })
   expect(artifactReads).toEqual([expect.stringMatching(new RegExp(`^/api/projects/[^/]+/artifacts/${hash}$`))])
 
+  // A manager saved plain; the visitor's switch changes it.
   const look = page.getByRole('group', { name: 'Look' })
-  await expect(look.getByRole('button', { name: 'Color' })).toHaveAttribute('aria-pressed', 'true')
-  await look.getByRole('button', { name: 'Plain' }).click()
   await expect(look.getByRole('button', { name: 'Plain' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(look.getByRole('button', { name: 'Color' })).toHaveAttribute('aria-pressed', 'false')
+  await look.getByRole('button', { name: 'Color' }).click()
+  await expect(look.getByRole('button', { name: 'Color' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(look.getByRole('button', { name: 'Plain' })).toHaveAttribute('aria-pressed', 'false')
   expect(errors).toEqual([])
 })
 
-test('opens on the plain look a manager saved', async ({ page }) => {
+test('opens in color by default and draws it', async ({ page }) => {
+  // Daylight and post-processing in software take minutes on CI's GPU-less runners, and starve the
+  // other worker. Run it on a machine with a GPU, like the pascal, showcase and immersive suites.
+  test.skip(!!process.env.CI, 'The color look needs a GPU to render in time')
   test.setTimeout(LIVE_TEST_TIMEOUT)
-  await mockPascal(page, () => ({
-    body: sceneBody({
-      graph: liveGraph,
-      bake: UNBAKED,
-      settings: { viewerId: 'viewer_fixture', revision: 1, data: { v: 1, look: 'plain' }, canConfigure: false },
-    }),
-  }))
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await mockPascal(page, () => ({ body: sceneBody({ graph: liveGraph, bake: UNBAKED }) }))
   await mockLiveAssets(page)
   await page.goto('/?project=fixture-house')
   await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: LIVE_READY_TIMEOUT })
-  await expect(page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Plain' }))
+  await expect(page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Color' }))
     .toHaveAttribute('aria-pressed', 'true')
+  expect(await canvasColours(page)).toBeGreaterThan(50)
+  expect(errors).toEqual([])
 })
 
 test('the baked view has no look switch', async ({ page }) => {
@@ -209,8 +211,8 @@ test('polls while showing live, then switches to the ready bake', async ({ page 
   await page.clock.install()
   const calls = await mockPascal(page, (n) => ({
     body: n === 1
-      ? sceneBody({ graph: liveGraph, bake: { status: 'baking', bakeVersion: null, hash: null, lods: [] } })
-      : sceneBody(),
+      ? sceneBody({ graph: liveGraph, bake: { status: 'baking', bakeVersion: null, hash: null, lods: [] }, settings: PLAIN })
+      : sceneBody({ settings: PLAIN }),
   }))
   await mockLiveAssets(page)
   await page.goto('/?project=fixture-house')
