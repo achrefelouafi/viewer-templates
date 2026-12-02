@@ -219,7 +219,7 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
         {/* each room of the floor shown, named on the plan: a label picks its room */}
         {labels && <RoomLabels onPick={pickRoomLabel} roomId={roomId} source={source} />}
         {/* the guided tour's wireframe over everything but what Home Assistant drives and the picked room, and their effects */}
-        <HomeScene home={home} layer={layer} onPress={press} pins={pins} room={roomId} selected={selected} />
+        <HomeScene home={home} layer={layer} onPress={press} pins={pins} ready={sceneReady} room={roomId} selected={selected} />
       </Viewer>
 
       <div className="contents" style={cardPlace}>

@@ -37,6 +37,14 @@ const smooth = (x: number) => {
   return t * t * (3 - 2 * t)
 }
 const NO_RAYCAST = () => {}
+/**
+ * Frames the room view's materials draw unseen while the home loads, and when new ones appear.
+ * WebGPU builds a material's pipeline the first time it draws: without this, the first room
+ * picked would freeze while it built them all.
+ */
+const WARM_FRAMES = 3
+/** How long after the last new colour copy the warm-up runs again (ms): the home has loaded by then. */
+const WARM_SETTLE_MS = 1000
 
 type Palette = {
   bg: string
@@ -333,6 +341,8 @@ type MeshStash = {
   role: NoirRole
   geometryUuid: string
   edge: THREE.LineSegments | null
+  /** The wireframe's surface pinned on it (`pinMaterial`). */
+  surface?: THREE.Material
 }
 
 type NodeOwner = {
@@ -801,13 +811,16 @@ type Ghosting = { on: boolean }
  * their own whenever they like (the pool its water, every frame), and an assignment now only
  * updates the material given back on unmount.
  *
- * Furniture and floors show their own material while no room is picked: the whole home is in
- * colour then, and Pascal batches only meshes whose material is opaque and visible. Behind the
+ * Furniture, floors and their glass show their own material while no room is picked: the whole
+ * home is in colour then, only the walls see-through, and Pascal batches only meshes whose
+ * material is opaque and visible. Behind the
  * wireframe's surface (hidden or see-through), every piece would draw on its own, thousands of
  * draws a frame, and the camera would crawl.
  */
 function pinMaterial(mesh: THREE.Mesh, surface: THREE.Material, saved: MeshStash, ghosting: Ghosting) {
-  const own = saved.role === 'item' || saved.role === 'floor'
+  // furniture glass too (an oven door, fridge shelves): with no room picked only the walls are see-through
+  const own = saved.role === 'item' || saved.role === 'floor' || saved.role === 'glass'
+  saved.surface = surface
   Object.defineProperty(mesh, 'material', {
     configurable: true,
     enumerable: true,
@@ -843,6 +856,29 @@ function lookOf(material: THREE.Material): string {
 }
 
 const looksOf = (source: THREE.Material | THREE.Material[]) => (Array.isArray(source) ? source.map(lookOf).join('|') : lookOf(source))
+
+const listViews = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
+
+/**
+ * A geometry drawn with a list of one material: the same attributes and index (the same GPU
+ * buffers, nothing copied), and one group over all of it. Never disposed: disposing it would free
+ * the buffers its mesh still draws with; it goes with its geometry.
+ */
+function listView(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  let view = listViews.get(geometry)
+  if (!view) {
+    view = new THREE.BufferGeometry()
+    view.index = geometry.index
+    for (const [name, attribute] of Object.entries(geometry.attributes)) view.setAttribute(name, attribute)
+    view.morphAttributes = geometry.morphAttributes
+    view.morphTargetsRelative = geometry.morphTargetsRelative
+    view.boundingBox = geometry.boundingBox
+    view.boundingSphere = geometry.boundingSphere
+    view.addGroup(0, Infinity, 0)
+    listViews.set(geometry, view)
+  }
+  return view
+}
 
 const _reach = new THREE.Box3()
 /** How far past a room's outline a mesh may reach and still count as in it (m): a wall's thickness. */
@@ -883,7 +919,14 @@ function copyLayers(mesh: THREE.Object3D): number {
  * @param hide node kinds to leave out of the drawing altogether (the lab has no ceilings)
  * @param room the zone the visitor picked: it develops into its own colours
  */
-export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSource; keep: ReadonlySet<string>; hide?: ReadonlySet<string>; room?: string | null }) {
+export function HomeNoir({ source, keep, hide, room = null, ready = true }: {
+  source: ViewerSource
+  keep: ReadonlySet<string>
+  hide?: ReadonlySet<string>
+  room?: string | null
+  /** Whether the viewer has finished loading the scene: the room view's materials are built then. */
+  ready?: boolean
+}) {
   const { scene, invalidate, gl } = useThree()
   const dark = useDarkTheme()
   const palette = PALETTES[dark ? 'noir' : 'paper']
@@ -1110,6 +1153,8 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
     /** The room let go (slot 1), fading out. */
     left: 0,
     leftRoom: null as DevelopRoom | null,
+    /** Frames left to draw the room view's materials unseen (`WARM_FRAMES`). */
+    warm: WARM_FRAMES,
     /** Which copies draw now (`copyShown`), as a key: they are sorted again when it changes. */
     shown: '',
     /** How coloured the rest of the home is: 1 with no room picked. */
@@ -1118,6 +1163,78 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
     materials: new Map<string, THREE.Material>(),
   })
   useEffect(() => invalidate(), [room, invalidate])
+  const warmDrawn = useRef(false)
+
+  // The wireframe's furniture and floor surfaces draw only while a room is picked: one triangle
+  // too small to cover a pixel draws each of them during the warm-up, so they are built too.
+  const warmer = useMemo(() => {
+    const group = new THREE.Group()
+    group.userData = { __tourNoir: true }
+    group.visible = false
+    const speck = new THREE.BufferGeometry()
+    speck.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-5], 3))
+    speck.computeVertexNormals()
+    for (const material of [kit.item, kit.floor, kit.solid.item, kit.solid.floor]) {
+      const mesh = new THREE.Mesh(speck, material)
+      mesh.frustumCulled = false
+      mesh.raycast = NO_RAYCAST
+      // the renderer drew the warm-up this frame
+      mesh.onBeforeRender = () => {
+        warmDrawn.current = true
+      }
+      mesh.userData = { __tourNoir: true }
+      group.add(mesh)
+    }
+    return group
+  }, [kit])
+  /**
+   * A pipeline depends on the mesh too (which attributes its geometry has), not only the material:
+   * one stand-in per kind of furniture and floor mesh draws the surface it takes when a room is
+   * picked, on its own geometry and in its own place. With no room picked the surface is masked
+   * out everywhere, so the stand-ins show nothing.
+   */
+  const warmedKinds = useRef(new Set<string>()).current
+  const warmLater = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(warmLater.current), [])
+  // The scene loaded: the viewer now draws it through its post-processing, whose pipelines are
+  // not the ones built while it loaded. Warm up once more.
+  useEffect(() => {
+    if (!ready) return
+    const id = setTimeout(() => {
+      fade.current.warm = WARM_FRAMES
+      invalidate()
+    }, WARM_SETTLE_MS)
+    return () => clearTimeout(id)
+  }, [ready, invalidate])
+  const warmSurfaces = () => {
+    for (const [mesh, saved] of stash.current.meshes) {
+      if ((saved.role !== 'item' && saved.role !== 'floor') || !saved.surface || !mesh.parent) continue
+      // batches, instances and skinned models draw through their own pipelines, not this one
+      const kind = mesh as { isBatchedMesh?: boolean; isInstancedMesh?: boolean; isSkinnedMesh?: boolean }
+      if (kind.isBatchedMesh || kind.isInstancedMesh || kind.isSkinnedMesh) continue
+      const geometry = mesh.geometry
+      const key = `${saved.surface.uuid}|${Object.keys(geometry.attributes).sort().join(',')}|${geometry.index ? 'indexed' : 'flat'}`
+      if (warmedKinds.has(key)) continue
+      warmedKinds.add(key)
+      const standIn = new THREE.Mesh(geometry, saved.surface)
+      mesh.updateWorldMatrix(true, false)
+      standIn.matrixAutoUpdate = false
+      standIn.matrix.copy(mesh.matrixWorld)
+      standIn.frustumCulled = false
+      standIn.raycast = NO_RAYCAST
+      standIn.layers.set(SCENE_LAYER)
+      standIn.userData = { __tourNoir: true, __warmStandIn: true }
+      warmer.add(standIn)
+      fade.current.warm = WARM_FRAMES
+    }
+  }
+  useEffect(() => {
+    scene.add(warmer)
+    return () => {
+      warmer.removeFromParent()
+      ;(warmer.children[0] as THREE.Mesh | undefined)?.geometry.dispose()
+    }
+  }, [scene, warmer])
 
   const colourOf = (material: THREE.Material) => {
     const { materials } = fade.current
@@ -1126,16 +1243,25 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
     if (!made) {
       made = colourMaterial(material, gl as unknown as WebGPURenderer)
       materials.set(key, made)
+      // a new look: built now, before a room is picked
+      fade.current.warm = WARM_FRAMES
     }
     return made
   }
-  const dress = (copy: THREE.Mesh, source: THREE.Material | THREE.Material[]) => {
-    copy.material = Array.isArray(source) ? source.map(colourOf) : colourOf(source)
+  /**
+   * Dresses a copy in colour, always as a list of materials: Pascal batches every opaque mesh it
+   * finds under a node, and would take the copies too (doubling the furniture), but never one with
+   * a list. A single material's copy draws through `listView`, the mesh's geometry as one group.
+   */
+  const dress = (copy: THREE.Mesh, mesh: THREE.Mesh, source: THREE.Material | THREE.Material[]) => {
+    copy.material = Array.isArray(source) ? source.map(colourOf) : [colourOf(source)]
+    copy.geometry = Array.isArray(source) ? mesh.geometry : listView(mesh.geometry)
   }
 
   /** Copies the furniture and floors that have none yet. */
   const copyColour = () => {
     const { copies } = fade.current
+    const before = copies.size
     for (const [mesh, saved] of stash.current.meshes) {
       if (copies.has(mesh) || (saved.role !== 'item' && saved.role !== 'floor') || !mesh.parent) continue
       if ((mesh as { isBatchedMesh?: boolean }).isBatchedMesh || (mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh) continue
@@ -1160,9 +1286,20 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
       copy.receiveShadow = saved.receiveShadow
       // with no room picked the mesh draws in its own colours itself (`pinMaterial`)
       copy.visible = copyShown(mesh)
-      dress(copy, saved.material)
+      dress(copy, mesh, saved.material)
       mesh.add(copy)
       copies.set(mesh, { copy, source: saved.material, look: looksOf(saved.material) })
+    }
+    // and the wireframe's surfaces on the kinds of mesh not seen yet
+    warmSurfaces()
+    // While the home loads, the viewer may not draw it yet, and a warm-up then builds nothing:
+    // once new copies stop coming, warm up again, the home drawn.
+    if (copies.size !== before) {
+      clearTimeout(warmLater.current)
+      warmLater.current = setTimeout(() => {
+        fade.current.warm = WARM_FRAMES
+        invalidate()
+      }, WARM_SETTLE_MS)
     }
   }
 
@@ -1181,12 +1318,13 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
       if (entry.source !== saved.material || entry.look !== look) {
         entry.source = saved.material
         entry.look = look
-        dress(entry.copy, saved.material)
+        dress(entry.copy, mesh, saved.material)
       }
       // Pascal moves meshes between its batch and the scene: the copy follows
       const layers = copyLayers(mesh)
       if (entry.copy.layers.mask !== layers) entry.copy.layers.mask = layers
-      if (entry.copy.geometry !== mesh.geometry) entry.copy.geometry = mesh.geometry
+      const geometry = Array.isArray(saved.material) ? mesh.geometry : listView(mesh.geometry)
+      if (entry.copy.geometry !== geometry) entry.copy.geometry = geometry
       const instanced = mesh as THREE.InstancedMesh
       if (instanced.isInstancedMesh) (entry.copy as THREE.InstancedMesh).count = instanced.count
     }
@@ -1230,16 +1368,26 @@ export function HomeNoir({ source, keep, hide, room = null }: { source: ViewerSo
     picked.weight.value = smooth(f.weight)
     left.weight.value = smooth(f.left)
     const ghosts = f.rest < 1 || f.left > 0
-    kit.ghosts(ghosts)
+    const warming = f.warm > 0
+    // only a frame that drew the warm-up counts (none is drawn while the home loads)
+    if (warming && warmDrawn.current) f.warm--
+    warmDrawn.current = false
+    kit.ghosts(ghosts || warming)
+    warmer.visible = warming
+    // warmed: the stand-ins go, the specks stay for the next warm-up
+    if (!warming) for (const child of [...warmer.children]) if (child.userData.__warmStandIn) child.removeFromParent()
     // a room picked: the meshes take the wireframe's surface and the copies draw the colour;
     // the whole home in colour again: the meshes draw it themselves, and Pascal can batch them
     ghosting.on = ghosts
-    const shown = `${ghosts}|${f.rest > 0}|${f.room?.id ?? ''}|${f.left > 0 ? (f.leftRoom?.id ?? '') : ''}`
+    const shown = `${ghosts}|${warming}|${f.rest > 0}|${f.room?.id ?? ''}|${f.left > 0 ? (f.leftRoom?.id ?? '') : ''}`
     if (shown !== f.shown) {
       f.shown = shown
-      for (const [mesh, { copy }] of f.copies) copy.visible = copyShown(mesh)
+      // warming, every copy draws: with no room picked it looks exactly as the mesh under it
+      for (const [mesh, { copy }] of f.copies) copy.visible = warming || copyShown(mesh)
       invalidate()
     }
+    // the viewer draws on demand: ask for the frames the warm-up needs
+    if (warming) invalidate()
     if (f.rest + f.weight + f.left !== before) invalidate()
   }
 
