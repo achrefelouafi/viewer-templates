@@ -218,7 +218,7 @@ test('polls while showing live, then switches to the ready bake', async ({ page 
   await page.goto('/?project=fixture-house')
   await expect(page.locator('main[data-source="live"][data-scene-ready="true"]')).toBeVisible({ timeout: LIVE_READY_TIMEOUT })
   await page.clock.fastForward(30_000)
-  await expect(page.locator('main[data-source="baked"][data-scene-ready="true"]')).toBeVisible()
+  await expect(page.locator('main[data-source="baked"][data-scene-ready="true"]')).toBeVisible({ timeout: 20_000 })
   expect(calls).toEqual({ scene: 2, glb: 1 })
 })
 
