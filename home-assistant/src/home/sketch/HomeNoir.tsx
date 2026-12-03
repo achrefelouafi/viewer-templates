@@ -4,7 +4,7 @@ import type { ViewerSource } from '@pascal-app/viewer/ui'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { length, mix, mrt, output, screenSize, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
+import { abs, length, mix, mrt, oneMinus, output, pow, screenSize, screenUV, smoothstep, uniform, uv, vec2, vec4 } from 'three/tsl'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { planEdges } from '../../theme'
 import { type DevelopRoom, roomOf } from './roomInk'
@@ -39,7 +39,7 @@ type Palette = {
   wallOpacity: number
   edge: string
   wallEdgeOpacity: number
-  /** The picked room's outline: the room dots' blue in the explore panel. */
+  /** The picked room's glowing outline: the cyan of Pascal's hover outline on furniture. */
   room: string
 }
 
@@ -53,7 +53,7 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
     wallOpacity: 0.1,
     edge: '#f1f3f6',
     wallEdgeOpacity: 0.6,
-    room: '#3b82f6',
+    room: '#00aaff',
   },
   paper: {
     bg: '#f2f1ec',
@@ -63,7 +63,7 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
     wallOpacity: 0.22,
     edge: '#2b2d31',
     wallEdgeOpacity: 0.6,
-    room: '#3b82f6',
+    room: '#00aaff',
   },
 }
 
@@ -590,16 +590,25 @@ function createKit(palette: Palette) {
   const wallEdge = new LineBasicNodeMaterial({ color: palette.edge, transparent: true, opacity: palette.wallEdgeOpacity, depthWrite: false })
   // Draws nothing: the mesh stays in the scene (and visible), so what Pascal parents under it still draws.
   const none = new MeshStandardNodeMaterial({ visible: false })
-  // The picked room's outline, painted on its floor: furniture stands on it.
-  const outline = new MeshBasicNodeMaterial({ color: palette.room, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  // The picked room's outline on its floor, glowing as Pascal's hover outline does on furniture: a
+  // thin bright core, and a soft halo either side added to the floor under it. Steady, not
+  // pulsing: a pulse would draw a frame every frame while a room is picked.
+  const roomColor = uniform(new THREE.Color(palette.room))
+  const onFloor = { depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }
+  const outline = new MeshBasicNodeMaterial(onFloor)
+  outline.colorNode = roomColor.mul(OUTLINE_CORE_STRENGTH)
+  const halo = new MeshBasicNodeMaterial({ ...onFloor, transparent: true, blending: THREE.AdditiveBlending })
+  halo.colorNode = roomColor
+  // strongest along the core, gone at the halo's edges (`uv().y` runs across the band)
+  halo.opacityNode = pow(oneMinus(abs(uv().y.mul(2).sub(1))), 2).mul(OUTLINE_HALO_STRENGTH)
   // Lines and the outline write nothing to the scene pass's normals and diffuse colour (as Pascal's
   // own dust and light glows do), so the screen-space ink doesn't draw around them.
-  for (const material of [wallEdge, outline]) material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
-  for (const material of [wall, ground, wallEdge, none, outline]) material.userData.__tourNoir = true
+  for (const material of [wallEdge, outline, halo]) material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
+  for (const material of [wall, ground, wallEdge, none, outline, halo]) material.userData.__tourNoir = true
   // the edge lines are a setting (`planEdges`), off unless the visitor turns them on
   wallEdge.visible = false
   return {
-    wall, ground, wallEdge, none, outline,
+    wall, ground, wallEdge, none, outline, halo,
     /** Whether the wireframe draws its edge lines. */
     edges(on: boolean) {
       wallEdge.visible = on
@@ -612,10 +621,10 @@ function createKit(palette: Palette) {
       groundGlow.value.set(next.glow)
       wallEdge.color.set(next.edge)
       wallEdge.opacity = next.wallEdgeOpacity
-      outline.color.set(next.room)
+      roomColor.value.set(next.room)
     },
     dispose() {
-      for (const material of [wall, ground, wallEdge, none, outline]) material.dispose()
+      for (const material of [wall, ground, wallEdge, none, outline, halo]) material.dispose()
     },
   }
 }
@@ -663,9 +672,13 @@ function ownerKind(mesh: THREE.Object3D, owners: Map<THREE.Object3D, NodeOwner>)
   return null
 }
 
-/** How wide the picked room's outline is (m), and how far above its floor's surface it lies. */
-const OUTLINE_WIDTH = 0.08
+/** The picked room's outline (m): its bright core, the soft halo either side, its lift off the floor. */
+const OUTLINE_CORE_WIDTH = 0.035
+const OUTLINE_HALO_WIDTH = 0.32
 const OUTLINE_LIFT = 0.01
+/** How bright the core is (over 1: it reads as light, as the hover outline does) and the halo at its middle. */
+const OUTLINE_CORE_STRENGTH = 2.2
+const OUTLINE_HALO_STRENGTH = 0.55
 /** How far from the level's height a floor's surface may be and still be the room's (m): a slab's thickness. */
 const FLOOR_SLACK = 0.6
 
@@ -694,41 +707,62 @@ function floorTop(room: DevelopRoom, meshes: Map<THREE.Mesh, MeshStash>): number
   return Number.isFinite(top) ? top : room.floorY
 }
 
-/** A band along a room's outline on its floor, facing up: one draw. */
-function outlineMesh(room: DevelopRoom, floorY: number, material: THREE.Material): THREE.Mesh {
-  const y = floorY + OUTLINE_LIFT
-  const half = OUTLINE_WIDTH / 2
+/**
+ * A band along a room's outline at height `y`, facing up, with `uv().y` running across it (0 on
+ * one side, 1 on the other). `closeCorners` runs each side on past its ends by half the width.
+ */
+function outlineBand(room: DevelopRoom, y: number, width: number, closeCorners: boolean): THREE.BufferGeometry {
+  const half = width / 2
   const positions: number[] = []
+  const uvs: number[] = []
   const { outline } = room
   for (let i = 0; i < outline.length; i++) {
     const [ax, az] = outline[i]!
     const [bx, bz] = outline[(i + 1) % outline.length]!
     const len = Math.hypot(bx - ax, bz - az)
     if (len < 1e-6) continue
-    // across the edge, and a little past each end so the corners close
     const nx = (-(bz - az) / len) * half
     const nz = ((bx - ax) / len) * half
-    const ex = ((bx - ax) / len) * half
-    const ez = ((bz - az) / len) * half
-    const a0 = [ax - ex + nx, y, az - ez + nz]
-    const a1 = [ax - ex - nx, y, az - ez - nz]
-    const b0 = [bx + ex + nx, y, bz + ez + nz]
-    const b1 = [bx + ex - nx, y, bz + ez - nz]
+    const ex = closeCorners ? ((bx - ax) / len) * half : 0
+    const ez = closeCorners ? ((bz - az) / len) * half : 0
+    const a0 = { p: [ax - ex + nx, y, az - ez + nz], v: 0 }
+    const a1 = { p: [ax - ex - nx, y, az - ez - nz], v: 1 }
+    const b0 = { p: [bx + ex + nx, y, bz + ez + nz], v: 0 }
+    const b1 = { p: [bx + ex - nx, y, bz + ez - nz], v: 1 }
     // wound to face up (single-sided, as every material here)
-    const up = (a1[2]! - a0[2]!) * (b0[0]! - a0[0]!) - (a1[0]! - a0[0]!) * (b0[2]! - a0[2]!) > 0
-    const quad = up ? [a0, a1, b0, b0, a1, b1] : [a0, b0, a1, b0, b1, a1]
-    for (const p of quad) positions.push(...p)
+    const up = (a1.p[2]! - a0.p[2]!) * (b0.p[0]! - a0.p[0]!) - (a1.p[0]! - a0.p[0]!) * (b0.p[2]! - a0.p[2]!) > 0
+    for (const corner of up ? [a0, a1, b0, b0, a1, b1] : [a0, b0, a1, b0, b1, a1]) {
+      positions.push(...corner.p)
+      uvs.push(0, corner.v)
+    }
   }
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geometry.computeVertexNormals()
-  const mesh = new THREE.Mesh(geometry, material)
-  mesh.raycast = NO_RAYCAST
-  mesh.userData = { __tourNoir: true }
-  mesh.layers.set(SCENE_LAYER)
-  mesh.castShadow = false
-  mesh.receiveShadow = false
-  return mesh
+  return geometry
+}
+
+/** The picked room's glowing outline on its floor: the halo, then the core over it. Two draws. */
+function outlineMesh(room: DevelopRoom, floorY: number, materials: { outline: THREE.Material; halo: THREE.Material }): THREE.Group {
+  const group = new THREE.Group()
+  group.userData = { __tourNoir: true }
+  const y = floorY + OUTLINE_LIFT
+  const parts: [THREE.BufferGeometry, THREE.Material, number][] = [
+    [outlineBand(room, y, OUTLINE_HALO_WIDTH, false), materials.halo, 1],
+    [outlineBand(room, y, OUTLINE_CORE_WIDTH, true), materials.outline, 2],
+  ]
+  for (const [geometry, material, order] of parts) {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.raycast = NO_RAYCAST
+    mesh.userData = { __tourNoir: true }
+    mesh.layers.set(SCENE_LAYER)
+    mesh.castShadow = false
+    mesh.receiveShadow = false
+    mesh.renderOrder = order
+    group.add(mesh)
+  }
+  return group
 }
 
 /**
@@ -962,12 +996,12 @@ export function HomeNoir({ source, keep, hide, room = null }: {
   useEffect(() => {
     const picked = room ? roomOf(liveSource.current, room) : null
     if (!picked) return
-    const outline = outlineMesh(picked, floorTop(picked, stash.current.meshes), kit.outline)
+    const outline = outlineMesh(picked, floorTop(picked, stash.current.meshes), kit)
     scene.add(outline)
     invalidate()
     return () => {
       outline.removeFromParent()
-      outline.geometry.dispose()
+      for (const child of outline.children) (child as THREE.Mesh).geometry.dispose()
       invalidate()
     }
   }, [room, scene, kit, invalidate])
