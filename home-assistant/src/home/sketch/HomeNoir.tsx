@@ -1,28 +1,26 @@
 import { sceneRegistry, useInteractive } from '@pascal-app/core'
-import { BATCHED_LAYER, getSceneTheme, SCENE_LAYER, SITE_GROUND, useViewer } from '@pascal-app/viewer'
+import { getSceneTheme, SCENE_LAYER, SITE_GROUND, useViewer } from '@pascal-app/viewer'
 import type { ViewerSource } from '@pascal-app/viewer/ui'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { length, mix, mrt, output, positionLocal, screenSize, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
-import { LineBasicNodeMaterial, MeshStandardNodeMaterial, type Node, type NodeBuilder, type NodeMaterial, type WebGPURenderer } from 'three/webgpu'
+import { length, mix, mrt, output, screenSize, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
+import { LineBasicNodeMaterial, MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { planEdges } from '../../theme'
-import { colourMaterial, type DevelopRoom, notColoured, roomInk, roomOf, setRoomOutline, shiftRoomSlot } from './roomInk'
+import { type DevelopRoom, roomOf } from './roomInk'
 
 /**
- * The home as the guided tour draws it in the viewer-templates-tour project's `TourNoir`: a
- * wireframe the way the Pascal Noir editor draws it (ghosted walls and furniture with bright edges,
- * dark floors on a near-black ground; the paper version in light mode, following
- * `<html class="dark">`). Ported from there, and what Home Assistant drives keeps its own colours,
- * always. The room the visitor picks (`room`) develops into colour as on the tour: a circle grows
- * from its centre inside its outline (`roomInk.ts`), drawn by colour copies of the viewer's own
- * materials while the wireframe steps aside there.
+ * The home as the guided tour draws it in the viewer-templates-tour project's `TourNoir`, in
+ * colour: furniture, floors and glass in the viewer's own materials, the walls see-through with
+ * bright edges, on a near-black ground (the paper version in light mode, following
+ * `<html class="dark">`). The room the visitor picks (`room`) gets an outline on its floor; the
+ * rest of the home stays as it is, so picking a room costs nothing to draw.
  *
- * Kept in colour: the graph nodes in `keep` (a door its lock opens), and everything drawn outside
+ * Kept as they are: the graph nodes in `keep` (a door its lock opens), and everything drawn outside
  * the scene graph (the devices' bodies, their effects). Only meshes the graph owns are restyled.
  *
  * Pascal's own renderer stays on (its lights, shadows, ink edges and post-processing): this swaps
- * the scene theme and the surface materials, and puts everything back on unmount.
+ * the scene theme and the wall materials, and puts everything back on unmount.
  *
  * Every material here is single-sided: a double-sided node material inside Pascal's MRT scene pass
  * poisons the WebGPU render context (see `glassMaterial` in `@pascal-app/viewer`'s materials).
@@ -30,21 +28,7 @@ import { colourMaterial, type DevelopRoom, notColoured, roomInk, roomOf, setRoom
 
 const EDGE_THRESHOLD_DEG = 35
 const RESCAN_INTERVAL_S = 0.5
-/** How long the other rooms take to fade to the wireframe when one is picked, and to come back. */
-const FADE_S = 0.7
-const smooth = (x: number) => {
-  const t = Math.min(1, Math.max(0, x))
-  return t * t * (3 - 2 * t)
-}
 const NO_RAYCAST = () => {}
-/**
- * Frames the room view's materials draw unseen while the home loads, and when new ones appear.
- * WebGPU builds a material's pipeline the first time it draws: without this, the first room
- * picked would freeze while it built them all.
- */
-const WARM_FRAMES = 3
-/** How long after the last new colour copy the warm-up runs again (ms): the home has loaded by then. */
-const WARM_SETTLE_MS = 1000
 
 type Palette = {
   bg: string
@@ -55,17 +39,11 @@ type Palette = {
   wallOpacity: number
   edge: string
   wallEdgeOpacity: number
-  item: string
-  itemOpacity: number
-  itemEdgeOpacity: number
-  floor: string
-  floorOpacity: number
-  glass: string
-  glassOpacity: number
+  /** The picked room's outline: the room dots' blue in the explore panel. */
+  room: string
 }
 
-/** The guided tour's X-ray (`pascal/src/tour/ink.ts` THEMES): frosted walls, pale ghosts for the
-    furniture, solid floors on the ground, ink edges strong on the walls and lighter on furniture. */
+/** The guided tour's X-ray (`pascal/src/tour/ink.ts` THEMES): frosted walls and ink edges on the walls. */
 const PALETTES: Record<'noir' | 'paper', Palette> = {
   noir: {
     bg: '#08090a',
@@ -75,14 +53,7 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
     wallOpacity: 0.1,
     edge: '#f1f3f6',
     wallEdgeOpacity: 0.6,
-    item: '#cfd4da',
-    itemOpacity: 0.2,
-    itemEdgeOpacity: 0.45,
-    // floors frosted like the walls, not a dark slab: the room faded out reads as glass
-    floor: '#b9c2cc',
-    floorOpacity: 0.1,
-    glass: '#b9c2cc',
-    glassOpacity: 0.1,
+    room: '#3b82f6',
   },
   paper: {
     bg: '#f2f1ec',
@@ -92,13 +63,7 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
     wallOpacity: 0.22,
     edge: '#2b2d31',
     wallEdgeOpacity: 0.6,
-    item: '#f3f2ee',
-    itemOpacity: 0.42,
-    itemEdgeOpacity: 0.45,
-    floor: '#ffffff',
-    floorOpacity: 0.22,
-    glass: '#ffffff',
-    glassOpacity: 0.22,
+    room: '#3b82f6',
   },
 }
 
@@ -341,10 +306,8 @@ type MeshStash = {
   role: NoirRole
   geometryUuid: string
   edge: THREE.LineSegments | null
-  /** The wireframe's surface pinned on it (`pinMaterial`). */
+  /** The wireframe's surface pinned on it (`pinMaterial`), if any. */
   surface?: THREE.Material
-  /** Its wireframe surface drawn on its own while it is in one of Pascal's batches (`syncMembers`). */
-  ghost?: THREE.Mesh | null
 }
 
 type NodeOwner = {
@@ -608,57 +571,6 @@ function ownership(mesh: THREE.Object3D, owners: Map<THREE.Object3D, NodeOwner>,
   return graph ? 'graph' : 'outside'
 }
 
-/* ---------------- motion kept: what moves inside its own material ---------------- */
-
-/** How a material moves its vertices, when it does: a tree's wind (`windNode`, applied before
-    instancing) or a swaying grass blade (`positionNode`). */
-type Motion = { wind: Node | null; position: Node | null }
-
-function motionOf(material: THREE.Material | THREE.Material[]): Motion | null {
-  for (const m of Array.isArray(material) ? material : [material]) {
-    const moving = m as { windNode?: Node | null; positionNode?: Node | null }
-    if (moving?.windNode || moving?.positionNode) return { wind: moving.windNode ?? null, position: moving.positionNode ?? null }
-  }
-  return null
-}
-
-/** The wireframe's surface with a mesh's own motion: its leaves still flutter, its grass still sways. */
-class MovingSurface extends MeshStandardNodeMaterial {
-  wind: Node | null = null
-  setupPosition(builder: NodeBuilder): Node {
-    // as the trees plugin's WindNodeMaterial: in geometry space, before the instance transform
-    if (this.wind !== null) positionLocal.assign(this.wind)
-    return super.setupPosition(builder)
-  }
-  customProgramCacheKey(): string {
-    return `${super.customProgramCacheKey()}|wind:${this.wind ? this.wind.id : 'none'}`
-  }
-}
-
-/** The wireframe's edges with the same motion, so the outline moves with the surface. */
-class MovingLine extends LineBasicNodeMaterial {
-  wind: Node | null = null
-  setupPosition(builder: NodeBuilder): Node {
-    if (this.wind !== null) positionLocal.assign(this.wind)
-    return super.setupPosition(builder)
-  }
-  customProgramCacheKey(): string {
-    return `${super.customProgramCacheKey()}|wind:${this.wind ? this.wind.id : 'none'}`
-  }
-}
-
-/** Copies the look the palette paints (`paint` keeps the twins in step with their base). */
-function copyLook(from: THREE.Material & { color?: THREE.Color }, to: THREE.Material & { color?: THREE.Color }) {
-  to.color?.copy(from.color ?? new THREE.Color())
-  to.opacity = from.opacity
-  to.transparent = from.transparent
-  to.depthWrite = from.depthWrite
-  to.polygonOffset = from.polygonOffset
-  to.polygonOffsetFactor = from.polygonOffsetFactor
-  to.polygonOffsetUnits = from.polygonOffsetUnits
-  to.visible = from.visible
-}
-
 function createKit(palette: Palette) {
   const wall = new MeshStandardNodeMaterial({
     color: palette.wall,
@@ -666,34 +578,6 @@ function createKit(palette: Palette) {
     metalness: 0,
     transparent: true,
     opacity: palette.wallOpacity,
-    depthWrite: false,
-  })
-  const item = new MeshStandardNodeMaterial({
-    color: palette.item,
-    roughness: 0.6,
-    metalness: 0,
-    transparent: true,
-    opacity: palette.itemOpacity,
-    depthWrite: false,
-  })
-  const floor = new MeshStandardNodeMaterial({
-    color: palette.floor,
-    roughness: 0.6,
-    metalness: 0,
-    transparent: true,
-    opacity: palette.floorOpacity,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  })
-  // Glass is ghosted like a wall: no tint, no reflections.
-  const glass = new MeshStandardNodeMaterial({
-    color: palette.glass,
-    roughness: 0.6,
-    metalness: 0,
-    transparent: true,
-    opacity: palette.glassOpacity,
     depthWrite: false,
   })
   // The site's ground in the Noir near-black, whatever finish the project gives it, lighter in the
@@ -704,129 +588,60 @@ function createKit(palette: Palette) {
   const fromMiddle = length(screenUV.sub(0.5).mul(vec2(screenSize.x.div(screenSize.y), 1)))
   ground.colorNode = mix(groundGlow, groundEdge, smoothstep(0.05, 0.85, fromMiddle))
   const wallEdge = new LineBasicNodeMaterial({ color: palette.edge, transparent: true, opacity: palette.wallEdgeOpacity, depthWrite: false })
-  const itemEdge = new LineBasicNodeMaterial({ color: palette.edge, transparent: true, opacity: palette.itemEdgeOpacity, depthWrite: false })
   // Draws nothing: the mesh stays in the scene (and visible), so what Pascal parents under it still draws.
   const none = new MeshStandardNodeMaterial({ visible: false })
-  // Lines write nothing to the scene pass's normals and diffuse colour (as Pascal's own dust and
-  // light glows do), so the screen-space ink doesn't double the edges.
-  for (const line of [wallEdge, itemEdge]) line.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
-  for (const material of [wall, item, floor, glass, ground, wallEdge, itemEdge, none]) material.userData.__tourNoir = true
-  // Furniture and floors are in colour (the copies draw them) wherever the home is: the wireframe
-  // draws them only in the rooms faded out. Walls, glass and the ground are always the wireframe's.
-  for (const material of [item, floor, itemEdge]) (material as unknown as NodeMaterial).maskNode = notColoured()
-  // What has no colour copy (Pascal's batches, skinned models) keeps an unmasked wireframe, always drawn.
-  const solid = { item: item.clone(), floor: floor.clone() }
-  for (const material of Object.values(solid)) {
-    ;(material as unknown as NodeMaterial).maskNode = null
-    material.userData.__tourNoir = true
-  }
-  // Moving twins of the surfaces and edges, one per motion and base material.
-  const twins = new Map<string, { base: THREE.Material; twin: THREE.Material }>()
-  const twin = (base: THREE.Material, motion: Motion): THREE.Material => {
-    const key = `${base.uuid}|${motion.wind?.id ?? '-'}|${motion.position?.id ?? '-'}`
-    const known = twins.get(key)
-    if (known) return known.twin
-    const line = base instanceof LineBasicNodeMaterial
-    const made = line ? new MovingLine() : new MovingSurface({ roughness: (base as MeshStandardNodeMaterial).roughness, metalness: 0 })
-    made.wind = motion.wind
-    if (motion.position) made.positionNode = motion.position
-    if (line) made.mrtNode = (base as LineBasicNodeMaterial).mrtNode
-    copyLook(base, made)
-    ;(made as unknown as NodeMaterial).maskNode = (base as unknown as NodeMaterial).maskNode
-    made.userData.__tourNoir = true
-    twins.set(key, { base, twin: made })
-    return made
-  }
-  // With the whole home in colour the wireframe's furniture and floors would draw nothing: they are
-  // left out of the frame then, so a visit costs what Pascal's own viewer does.
-  let ghosts = true
+  // The picked room's outline, painted on its floor: furniture stands on it.
+  const outline = new MeshBasicNodeMaterial({ color: palette.room, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  // Lines and the outline write nothing to the scene pass's normals and diffuse colour (as Pascal's
+  // own dust and light glows do), so the screen-space ink doesn't draw around them.
+  for (const material of [wallEdge, outline]) material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
+  for (const material of [wall, ground, wallEdge, none, outline]) material.userData.__tourNoir = true
   // the edge lines are a setting (`planEdges`), off unless the visitor turns them on
-  let edges = false
-  const sync = () => {
-    const shown = new Map<THREE.Material, boolean>([[item, ghosts], [floor, ghosts], [itemEdge, ghosts && edges], [wallEdge, edges]])
-    for (const [material, on] of shown) material.visible = on
-    for (const { base, twin } of twins.values()) if (shown.has(base)) twin.visible = shown.get(base)!
-  }
-  sync()
+  wallEdge.visible = false
   return {
-    wall, item, floor, glass, ground, wallEdge, itemEdge, none, solid,
-    /** Whether the wireframe draws furniture and floors at all (only while a room is picked). */
-    ghosts(on: boolean) {
-      if (on === ghosts) return
-      ghosts = on
-      sync()
-    },
+    wall, ground, wallEdge, none, outline,
     /** Whether the wireframe draws its edge lines. */
     edges(on: boolean) {
-      if (on === edges) return
-      edges = on
-      sync()
-    },
-    /** The base material, or its twin that keeps a mesh's own motion. */
-    moving(base: THREE.Material, motion: Motion | null): THREE.Material {
-      return motion && base !== none ? twin(base, motion) : base
+      wallEdge.visible = on
     },
     paint(next: Palette) {
       wall.color.set(next.wall)
       wall.opacity = next.wallOpacity
-      item.color.set(next.item)
-      item.opacity = next.itemOpacity
-      floor.color.set(next.floor)
-      floor.opacity = next.floorOpacity
-      copyLook(item, solid.item)
-      copyLook(floor, solid.floor)
-      solid.item.visible = solid.floor.visible = true
       ground.color.set(next.ground)
       groundEdge.value.set(next.ground)
       groundGlow.value.set(next.glow)
-      glass.color.set(next.glass)
-      glass.opacity = next.glassOpacity
       wallEdge.color.set(next.edge)
       wallEdge.opacity = next.wallEdgeOpacity
-      itemEdge.color.set(next.edge)
-      itemEdge.opacity = next.itemEdgeOpacity
-      for (const { base, twin } of twins.values()) copyLook(base, twin)
+      outline.color.set(next.room)
     },
     dispose() {
-      for (const material of [wall, item, floor, glass, ground, wallEdge, itemEdge, none, solid.item, solid.floor]) material.dispose()
-      for (const { twin } of twins.values()) twin.dispose()
+      for (const material of [wall, ground, wallEdge, none, outline]) material.dispose()
     },
   }
 }
 
-type Kit = ReturnType<typeof createKit>
-
 /** three's drawing pipeline, as far as this touches it: which objects a render skips. */
 type CullingPipeline = { isCulled?: (object: THREE.Object3D, camera: THREE.Camera) => boolean }
 
-function surfaceFor(kit: Kit, role: NoirRole): THREE.Material {
-  if (role === 'ground') return kit.ground
-  if (role === 'none') return kit.none
-  return role === 'wall' ? kit.wall : role === 'item' ? kit.item : role === 'floor' ? kit.floor : kit.glass
+/** Whether a role wears the wireframe's surface: walls see-through, what the plan leaves out nothing. */
+function pinned(role: NoirRole): boolean {
+  return role === 'wall' || role === 'none'
 }
-
-/** Whether the wireframe draws furniture and floors: only while a room is picked, or fading. */
-type Ghosting = { on: boolean }
 
 /**
  * Puts the tour's surface on a mesh and keeps it there: Pascal and its plugins assign materials of
- * their own whenever they like (the pool its water, every frame), and an assignment now only
- * updates the material given back on unmount.
- *
- * Furniture, floors and their glass show their own material while no room is picked: the whole
- * home is in colour then, only the walls see-through, and Pascal batches only meshes whose
- * material is opaque and visible. Behind the
- * wireframe's surface (hidden or see-through), every piece would draw on its own, thousands of
- * draws a frame, and the camera would crawl.
+ * their own whenever they like, and an assignment now only updates the material given back on
+ * unmount. Only walls (see-through) and what the plan leaves out (nothing) are pinned: furniture,
+ * floors and glass keep their own materials, always, so Pascal batches them and a visit costs what
+ * its own viewer does. A see-through piece of furniture would draw on its own, thousands of draws a
+ * frame, and the camera would crawl.
  */
-function pinMaterial(mesh: THREE.Mesh, surface: THREE.Material, saved: MeshStash, ghosting: Ghosting) {
-  // furniture glass too (an oven door, fridge shelves): with no room picked only the walls are see-through
-  const own = saved.role === 'item' || saved.role === 'floor' || saved.role === 'glass'
+function pinMaterial(mesh: THREE.Mesh, surface: THREE.Material, saved: MeshStash) {
   saved.surface = surface
   Object.defineProperty(mesh, 'material', {
     configurable: true,
     enumerable: true,
-    get: () => (own && !ghosting.on ? saved.material : surface),
+    get: () => surface,
     set: (next: THREE.Material | THREE.Material[]) => {
       if (!isTourMaterial(next)) saved.material = next
     },
@@ -848,88 +663,84 @@ function ownerKind(mesh: THREE.Object3D, owners: Map<THREE.Object3D, NodeOwner>)
   return null
 }
 
+/** How wide the picked room's outline is (m), and how far above its floor's surface it lies. */
+const OUTLINE_WIDTH = 0.08
+const OUTLINE_LIFT = 0.01
+/** How far from the level's height a floor's surface may be and still be the room's (m): a slab's thickness. */
+const FLOOR_SLACK = 0.6
+
+const _floorBox = new THREE.Box3()
 /**
- * What a colour copy of a material depends on: the material, its version and its textures. Pascal
- * gives a floor its texture once the texture has loaded, after the copy may have been made.
+ * The top of the room's floor in the world: the highest floor mesh under its outline, on its
+ * storey. A slab is thicker than nothing, so its surface lies above the level's height.
  */
-function lookOf(material: THREE.Material): string {
-  const textured = material as THREE.Material & Partial<Record<'map' | 'normalMap' | 'roughnessMap' | 'aoMap' | 'emissiveMap', THREE.Texture | null>>
-  return [material.uuid, material.version, textured.map?.uuid, textured.normalMap?.uuid, textured.roughnessMap?.uuid, textured.aoMap?.uuid, textured.emissiveMap?.uuid].join(':')
-}
-
-const looksOf = (source: THREE.Material | THREE.Material[]) => (Array.isArray(source) ? source.map(lookOf).join('|') : lookOf(source))
-
-const listViews = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
-
-/**
- * A geometry drawn with a list of one material: the same attributes and index (the same GPU
- * buffers, nothing copied), and one group over all of it. Never disposed: disposing it would free
- * the buffers its mesh still draws with; it goes with its geometry.
- */
-function listView(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
-  let view = listViews.get(geometry)
-  if (!view) {
-    view = new THREE.BufferGeometry()
-    view.index = geometry.index
-    for (const [name, attribute] of Object.entries(geometry.attributes)) view.setAttribute(name, attribute)
-    view.morphAttributes = geometry.morphAttributes
-    view.morphTargetsRelative = geometry.morphTargetsRelative
-    view.boundingBox = geometry.boundingBox
-    view.boundingSphere = geometry.boundingSphere
-    view.addGroup(0, Infinity, 0)
-    listViews.set(geometry, view)
-  }
-  return view
-}
-
-const _reach = new THREE.Box3()
-/** How far past a room's outline a mesh may reach and still count as in it (m): a wall's thickness. */
-const REACH_SLACK = 0.3
-
-/**
- * Whether a mesh's bounds reach into a room: over its outline's bounds, within its storey. Generous
- * on purpose: a copy shown for nothing costs one draw, a copy hidden by mistake is a hole.
- */
-function reaches(mesh: THREE.Mesh, room: DevelopRoom): boolean {
-  // an instanced mesh's geometry bounds say nothing about where its instances are
-  if ((mesh as THREE.InstancedMesh).isInstancedMesh) return true
-  const geometry = mesh.geometry
-  if (!geometry.boundingBox) geometry.computeBoundingBox()
-  if (!geometry.boundingBox) return true
-  mesh.updateWorldMatrix(true, false)
-  const box = _reach.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld)
+function floorTop(room: DevelopRoom, meshes: Map<THREE.Mesh, MeshStash>): number {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
   for (const [x, z] of room.outline) {
     x0 = Math.min(x0, x); x1 = Math.max(x1, x)
     z0 = Math.min(z0, z); z1 = Math.max(z1, z)
   }
-  return box.max.x >= x0 - REACH_SLACK && box.min.x <= x1 + REACH_SLACK
-    && box.max.z >= z0 - REACH_SLACK && box.min.z <= z1 + REACH_SLACK
-    && box.max.y >= room.floorY - REACH_SLACK && box.min.y <= room.floorY + room.height + REACH_SLACK
+  let top = -Infinity
+  for (const [mesh, saved] of meshes) {
+    if (saved.role !== 'floor' || !mesh.parent || (mesh as THREE.InstancedMesh).isInstancedMesh) continue
+    const geometry = mesh.geometry
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    if (!geometry.boundingBox) continue
+    mesh.updateWorldMatrix(true, false)
+    const box = _floorBox.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld)
+    const overRoom = box.max.x > x0 && box.min.x < x1 && box.max.z > z0 && box.min.z < z1
+    if (overRoom && Math.abs(box.max.y - room.floorY) <= FLOOR_SLACK) top = Math.max(top, box.max.y)
+  }
+  return Number.isFinite(top) ? top : room.floorY
 }
 
-/**
- * The copy's layers: its mesh's. A mesh Pascal draws through a batch (floors, items) sits on the
- * batch layer only, which the camera never draws: its copy goes on the scene layer, or it would be a hole.
- */
-function copyLayers(mesh: THREE.Object3D): number {
-  return mesh.layers.isEnabled(BATCHED_LAYER) ? (mesh.layers.mask | (1 << SCENE_LAYER)) & ~(1 << BATCHED_LAYER) : mesh.layers.mask
+/** A band along a room's outline on its floor, facing up: one draw. */
+function outlineMesh(room: DevelopRoom, floorY: number, material: THREE.Material): THREE.Mesh {
+  const y = floorY + OUTLINE_LIFT
+  const half = OUTLINE_WIDTH / 2
+  const positions: number[] = []
+  const { outline } = room
+  for (let i = 0; i < outline.length; i++) {
+    const [ax, az] = outline[i]!
+    const [bx, bz] = outline[(i + 1) % outline.length]!
+    const len = Math.hypot(bx - ax, bz - az)
+    if (len < 1e-6) continue
+    // across the edge, and a little past each end so the corners close
+    const nx = (-(bz - az) / len) * half
+    const nz = ((bx - ax) / len) * half
+    const ex = ((bx - ax) / len) * half
+    const ez = ((bz - az) / len) * half
+    const a0 = [ax - ex + nx, y, az - ez + nz]
+    const a1 = [ax - ex - nx, y, az - ez - nz]
+    const b0 = [bx + ex + nx, y, bz + ez + nz]
+    const b1 = [bx + ex - nx, y, bz + ez - nz]
+    // wound to face up (single-sided, as every material here)
+    const up = (a1[2]! - a0[2]!) * (b0[0]! - a0[0]!) - (a1[0]! - a0[0]!) * (b0[2]! - a0[2]!) > 0
+    const quad = up ? [a0, a1, b0, b0, a1, b1] : [a0, b0, a1, b0, b1, a1]
+    for (const p of quad) positions.push(...p)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.computeVertexNormals()
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.raycast = NO_RAYCAST
+  mesh.userData = { __tourNoir: true }
+  mesh.layers.set(SCENE_LAYER)
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  return mesh
 }
 
 /**
  * @param keep the graph node ids Home Assistant drives: these stay in their own colours.
  * @param hide node kinds to leave out of the drawing altogether (the lab has no ceilings)
- * @param room the zone the visitor picked: it develops into its own colours
+ * @param room the zone the visitor picked: an outline on its floor
  */
-export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarmed }: {
+export function HomeNoir({ source, keep, hide, room = null }: {
   source: ViewerSource
   keep: ReadonlySet<string>
   hide?: ReadonlySet<string>
   room?: string | null
-  /** Whether the viewer has finished loading the scene: the room view's materials are built then. */
-  ready?: boolean
-  /** Called once those are built (the loader waits for it). */
-  onWarmed?: () => void
 }) {
   const { scene, invalidate, gl } = useThree()
   const dark = useDarkTheme()
@@ -942,15 +753,11 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
   const kit = useMemo(() => createKit(PALETTES[document.documentElement.classList.contains('dark') ? 'noir' : 'paper']), [])
   const stash = useRef({
     meshes: new Map<THREE.Mesh, MeshStash>(),
-    /** Linked devices' meshes (kept in their colours), and each one's own draw while batched (`syncMembers`). */
-    kept: new Map<THREE.Mesh, THREE.Mesh | null>(),
     hidden: new Map<THREE.Object3D, boolean>(),
     /** Doors and windows in motion, and how many frames more to watch each. */
     moving: new Map<string, number>(),
     elapsed: 0,
   })
-  // off until a room is picked: the home starts in colour
-  const ghosting = useRef<Ghosting>({ on: false }).current
 
   // The Noir theme and Pascal's ink edges; the viewer's own look comes back on unmount. Set on the
   // store directly, so nothing is written to the visitor's saved preferences.
@@ -996,14 +803,15 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
     invalidate()
   }, [kit, palette, invalidate])
 
-  const addEdges = (mesh: THREE.Mesh, role: NoirRole, motion: Motion | null): THREE.LineSegments | null => {
-    if (role !== 'wall' && role !== 'item') return null
+  /** A wall's edge lines (the only edges the wireframe draws). */
+  const addEdges = (mesh: THREE.Mesh, role: NoirRole): THREE.LineSegments | null => {
+    if (role !== 'wall') return null
     const edges = flatEdges(mesh.geometry, EDGE_THRESHOLD_DEG)
     if (!edges.getAttribute('position')?.count) {
       edges.dispose()
       return null
     }
-    const line = new THREE.LineSegments(edges, kit.moving(role === 'wall' ? kit.wallEdge : kit.itemEdge, motion))
+    const line = new THREE.LineSegments(edges, kit.wallEdge)
     line.raycast = NO_RAYCAST
     line.userData = { __tourNoir: true }
     line.layers.mask = mesh.layers.mask
@@ -1021,13 +829,17 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
       // out for a moment keeps its surface (pinned) and edges, and is simply not tracked again.
       for (const mesh of [...meshes.keys()]) if (!mesh.parent) meshes.delete(mesh)
     }
+    let changed = false
     for (const root of roots) root.traverse((obj) => {
       if (isUnderTourNoir(obj)) return
       if (isSiteEnvironmentObject(obj, owners)) {
         // The site's boundary line goes. The ground stays, in the theme's ground colour: hiding it
         // would read as looking underground.
         if ((obj as THREE.Line).isLine) {
-          if (!hidden.has(obj)) hidden.set(obj, obj.visible)
+          if (!hidden.has(obj)) {
+            hidden.set(obj, obj.visible)
+            changed = true
+          }
           obj.visible = false
         }
         const ground = obj as THREE.Mesh
@@ -1041,7 +853,8 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
             edge: null,
           }
           meshes.set(ground, saved)
-          pinMaterial(ground, kit.ground, saved, ghosting)
+          pinMaterial(ground, kit.ground, saved)
+          changed = true
         }
         return
       }
@@ -1053,50 +866,43 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
           // Rebuilt geometry: its edges are drawn again.
           known.edge?.removeFromParent()
           known.edge?.geometry.dispose()
-          known.edge = addEdges(mesh, known.role, motionOf(known.material))
+          known.edge = addEdges(mesh, known.role)
           known.geometryUuid = mesh.geometry.uuid
+          changed = true
         }
         return
       }
       if (materialIsInvisibleHitbox(mesh.material) || !mesh.visible || isTourMaterial(mesh.material)) return
       // Home Assistant's things keep their colours: connected nodes, and all that isn't the graph's.
-      const owned = ownership(mesh, owners, keepRef.current)
-      if (owned === 'kept' && !(mesh as { isBatchedMesh?: boolean }).isBatchedMesh && !stash.current.kept.has(mesh)) stash.current.kept.set(mesh, null)
-      if (owned !== 'graph') return
+      if (ownership(mesh, owners, keepRef.current) !== 'graph') return
       // what the plan leaves out (ceilings): its surface draws nothing. Never `visible = false`: Pascal
       // hangs a ceiling's items (the fans) under its mesh, and they would vanish with it
       const kind = hide?.size ? ownerKind(mesh, owners) : null
       const classified = kind && hide?.has(kind) ? { role: 'none' as const } : classifyMesh(mesh, owners)
       if (!classified) return
       const { role } = classified
-      // what moves inside its own material (a tree in the wind) keeps moving in the wireframe
-      const motion = motionOf(mesh.material)
       const saved: MeshStash = {
         material: mesh.material,
         castShadow: mesh.castShadow,
         receiveShadow: mesh.receiveShadow,
         role,
         geometryUuid: mesh.geometry.uuid,
-        edge: addEdges(mesh, role, motion),
+        edge: addEdges(mesh, role),
       }
       meshes.set(mesh, saved)
-      // Pascal's batches step aside while a room is picked: each piece in them draws itself then (`syncMembers`)
-      const batch = (mesh as { isBatchedMesh?: boolean }).isBatchedMesh && (role === 'item' || role === 'floor')
-      const skinned = (mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh && (role === 'item' || role === 'floor')
-      const surface = batch ? kit.none : skinned ? kit.solid[role] : surfaceFor(kit, role)
-      pinMaterial(mesh, kit.moving(surface, motion), saved, ghosting)
+      if (pinned(role)) pinMaterial(mesh, role === 'wall' ? kit.wall : kit.none, saved)
       mesh.castShadow = false
       mesh.receiveShadow = role === 'floor'
+      changed = true
     })
-    invalidate()
+    // the viewer draws on demand: a frame only when something was restyled
+    if (changed) invalidate()
   }
 
   const restore = (mesh: THREE.Mesh, saved: MeshStash) => {
-    saved.ghost?.removeFromParent()
-    saved.ghost = null
     saved.edge?.removeFromParent()
     saved.edge?.geometry.dispose()
-    unpinMaterial(mesh, saved)
+    if (saved.surface) unpinMaterial(mesh, saved)
     mesh.castShadow = saved.castShadow
     mesh.receiveShadow = saved.receiveShadow
   }
@@ -1105,12 +911,9 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
   useLayoutEffect(() => {
     const state = stash.current
     scan()
-    copyColour()
     return () => {
       for (const [mesh, saved] of state.meshes) restore(mesh, saved)
       state.meshes.clear()
-      for (const keeper of state.kept.values()) keeper?.removeFromParent()
-      state.kept.clear()
       for (const [obj, visible] of state.hidden) obj.visible = visible
       state.hidden.clear()
       kit.dispose()
@@ -1121,10 +924,7 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
 
   // A new set of connected nodes: give theirs back, and restyle the rest again.
   useEffect(() => {
-    const { meshes, kept } = stash.current
-    // which meshes are linked devices is found again by the scan
-    for (const keeper of kept.values()) keeper?.removeFromParent()
-    kept.clear()
+    const { meshes } = stash.current
     const owners = buildLiveOwnerMap(liveSource.current.nodes as unknown as Record<string, NodeLike | undefined>)
     for (const [mesh, saved] of [...meshes]) {
       if (saved.role === 'ground' || ownership(mesh, owners, keep) === 'graph') continue
@@ -1132,8 +932,7 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
       meshes.delete(mesh)
     }
     scan()
-    keepCopies()
-    copyColour()
+    invalidate()
     // biome-ignore lint/correctness/useExhaustiveDependencies: on a new keep set only
   }, [keep])
 
@@ -1159,341 +958,22 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
     }
   }, [pipeline, invalidate])
 
-  // The home in colour: a copy of each piece of furniture and floor wearing its own material, drawn
-  // only where the home is in colour (`colourMaterial`), while the wireframe is masked out there.
-  const roomRef = useRef(room)
-  roomRef.current = room
-  const fade = useRef({
-    /** The picked room (slot 0), and how far it has come into colour. */
-    room: null as DevelopRoom | null,
-    weight: 0,
-    /** The room let go (slot 1), fading out. */
-    left: 0,
-    leftRoom: null as DevelopRoom | null,
-    /** Frames left to draw the room view's materials unseen (`WARM_FRAMES`). */
-    warm: WARM_FRAMES,
-    /** Which copies draw now (`copyShown`), as a key: they are sorted again when it changes. */
-    shown: '',
-    /** How coloured the rest of the home is: 1 with no room picked. */
-    rest: 1,
-    copies: new Map<THREE.Mesh, { copy: THREE.Mesh; source: THREE.Material | THREE.Material[]; look: string }>(),
-    materials: new Map<string, THREE.Material>(),
-  })
-  useEffect(() => invalidate(), [room, invalidate])
-  const warmDrawn = useRef(false)
-
-  // The wireframe's furniture and floor surfaces draw only while a room is picked: one triangle
-  // too small to cover a pixel draws each of them during the warm-up, so they are built too.
-  const warmer = useMemo(() => {
-    const group = new THREE.Group()
-    group.userData = { __tourNoir: true }
-    group.visible = false
-    const speck = new THREE.BufferGeometry()
-    speck.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-5], 3))
-    speck.computeVertexNormals()
-    for (const material of [kit.item, kit.floor, kit.solid.item, kit.solid.floor]) {
-      const mesh = new THREE.Mesh(speck, material)
-      mesh.frustumCulled = false
-      mesh.raycast = NO_RAYCAST
-      // the renderer drew the warm-up this frame
-      mesh.onBeforeRender = () => {
-        warmDrawn.current = true
-      }
-      mesh.userData = { __tourNoir: true }
-      group.add(mesh)
-    }
-    return group
-  }, [kit])
-  /**
-   * A pipeline depends on the mesh too (which attributes its geometry has), not only the material:
-   * one stand-in per kind of furniture and floor mesh draws the surface it takes when a room is
-   * picked, on its own geometry and in its own place. With no room picked the surface is masked
-   * out everywhere, so the stand-ins show nothing.
-   */
-  const warmedKinds = useRef(new Set<string>()).current
-  const warmLater = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(warmLater.current), [])
-  // The scene loaded: the viewer now draws it through its post-processing, whose pipelines are
-  // not the ones built while it loaded. Warm up once more.
-  const onWarmedRef = useRef(onWarmed)
-  onWarmedRef.current = onWarmed
-  const readyWarm = useRef(false)
+  // The room picked: an outline on its floor. The home stays as it is, in colour.
   useEffect(() => {
-    if (!ready) return
-    const id = setTimeout(() => {
-      fade.current.warm = WARM_FRAMES
-      readyWarm.current = true
-      invalidate()
-    }, WARM_SETTLE_MS)
-    return () => clearTimeout(id)
-  }, [ready, invalidate])
-  const warmSurfaces = () => {
-    for (const [mesh, saved] of stash.current.meshes) {
-      if ((saved.role !== 'item' && saved.role !== 'floor') || !saved.surface || !mesh.parent) continue
-      // batches, instances and skinned models draw through their own pipelines, not this one
-      const kind = mesh as { isBatchedMesh?: boolean; isInstancedMesh?: boolean; isSkinnedMesh?: boolean }
-      if (kind.isBatchedMesh || kind.isInstancedMesh || kind.isSkinnedMesh) continue
-      const geometry = mesh.geometry
-      const key = `${saved.surface.uuid}|${Object.keys(geometry.attributes).sort().join(',')}|${geometry.index ? 'indexed' : 'flat'}`
-      if (warmedKinds.has(key)) continue
-      warmedKinds.add(key)
-      const standIn = new THREE.Mesh(geometry, saved.surface)
-      mesh.updateWorldMatrix(true, false)
-      standIn.matrixAutoUpdate = false
-      standIn.matrix.copy(mesh.matrixWorld)
-      standIn.frustumCulled = false
-      standIn.raycast = NO_RAYCAST
-      standIn.layers.set(SCENE_LAYER)
-      standIn.userData = { __tourNoir: true, __warmStandIn: true }
-      warmer.add(standIn)
-      fade.current.warm = WARM_FRAMES
-    }
-  }
-  useEffect(() => {
-    scene.add(warmer)
+    const picked = room ? roomOf(liveSource.current, room) : null
+    if (!picked) return
+    const outline = outlineMesh(picked, floorTop(picked, stash.current.meshes), kit.outline)
+    scene.add(outline)
+    invalidate()
     return () => {
-      warmer.removeFromParent()
-      ;(warmer.children[0] as THREE.Mesh | undefined)?.geometry.dispose()
-    }
-  }, [scene, warmer])
-
-  const colourOf = (material: THREE.Material) => {
-    const { materials } = fade.current
-    const key = lookOf(material)
-    let made = materials.get(key)
-    if (!made) {
-      made = colourMaterial(material, gl as unknown as WebGPURenderer)
-      materials.set(key, made)
-      // a new look: built now, before a room is picked
-      fade.current.warm = WARM_FRAMES
-    }
-    return made
-  }
-  /**
-   * Dresses a copy in colour, always as a list of materials: Pascal batches every opaque mesh it
-   * finds under a node, and would take the copies too (doubling the furniture), but never one with
-   * a list. A single material's copy draws through `listView`, the mesh's geometry as one group.
-   */
-  const dress = (copy: THREE.Mesh, mesh: THREE.Mesh, source: THREE.Material | THREE.Material[]) => {
-    copy.material = Array.isArray(source) ? source.map(colourOf) : [colourOf(source)]
-    copy.geometry = Array.isArray(source) ? mesh.geometry : listView(mesh.geometry)
-  }
-
-  /**
-   * Pascal draws most furniture through batches, one material each, which can be neither the
-   * wireframe outside a picked room nor nothing inside it. So while a room is picked (and while
-   * warming up) the batches step aside (`kit.none`) and each piece in one draws itself: furniture
-   * its wireframe surface, masked out where the room is in colour (the colour copies fill it), a
-   * linked device its own colours. As a list of one material, so Pascal never batches these.
-   */
-  const syncMembers = (shown = ghosting.on || fade.current.warm > 0) => {
-    const { meshes, kept } = stash.current
-    const batched = (mesh: THREE.Mesh) => !!mesh.parent && mesh.layers.isEnabled(BATCHED_LAYER) && !mesh.layers.isEnabled(SCENE_LAYER)
-    const sync = (mesh: THREE.Mesh, own: THREE.Mesh | null | undefined, material: THREE.Material | THREE.Material[]): THREE.Mesh | null => {
-      if (!batched(mesh)) {
-        own?.removeFromParent()
-        return null
-      }
-      const list = Array.isArray(material) ? material : [material]
-      const geometry = Array.isArray(material) ? mesh.geometry : listView(mesh.geometry)
-      let draw = own
-      if (!draw || draw.parent !== mesh) {
-        draw?.removeFromParent()
-        draw = new THREE.Mesh(geometry, list)
-        draw.raycast = NO_RAYCAST
-        draw.userData = { __tourNoir: true }
-        draw.layers.set(SCENE_LAYER)
-        draw.castShadow = false
-        draw.receiveShadow = mesh.receiveShadow
-        draw.renderOrder = mesh.renderOrder
-        draw.frustumCulled = mesh.frustumCulled
-        mesh.add(draw)
-      }
-      if (draw.geometry !== geometry) draw.geometry = geometry
-      if ((draw.material as THREE.Material[])[0] !== list[0] || (draw.material as THREE.Material[]).length !== list.length) draw.material = list
-      draw.visible = shown
-      return draw
-    }
-    for (const [mesh, saved] of meshes) {
-      if ((saved.role !== 'item' && saved.role !== 'floor') || !saved.surface) continue
-      saved.ghost = sync(mesh, saved.ghost, saved.surface)
-    }
-    // a linked device draws in Pascal's material (not pinned: `mesh.material` is its own)
-    for (const [mesh, keeper] of kept) {
-      if (!mesh.parent) {
-        keeper?.removeFromParent()
-        kept.delete(mesh)
-        continue
-      }
-      kept.set(mesh, sync(mesh, keeper, mesh.material))
-    }
-  }
-
-  /** Copies the furniture and floors that have none yet. */
-  const copyColour = () => {
-    const { copies } = fade.current
-    const before = copies.size
-    for (const [mesh, saved] of stash.current.meshes) {
-      if (copies.has(mesh) || (saved.role !== 'item' && saved.role !== 'floor') || !mesh.parent) continue
-      if ((mesh as { isBatchedMesh?: boolean }).isBatchedMesh || (mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh) continue
-      const instanced = mesh as THREE.InstancedMesh
-      let copy: THREE.Mesh
-      if (instanced.isInstancedMesh) {
-        const twin = new THREE.InstancedMesh(instanced.geometry, undefined, instanced.count)
-        twin.instanceMatrix = instanced.instanceMatrix
-        twin.instanceColor = instanced.instanceColor
-        twin.frustumCulled = false
-        copy = twin
-      } else {
-        copy = new THREE.Mesh(mesh.geometry)
-        copy.frustumCulled = mesh.frustumCulled
-      }
-      // a child with no transform of its own: it sits exactly on its mesh, instances and all
-      copy.raycast = NO_RAYCAST
-      copy.userData = { __tourNoir: true }
-      copy.layers.mask = copyLayers(mesh)
-      copy.renderOrder = mesh.renderOrder
-      copy.castShadow = false
-      copy.receiveShadow = saved.receiveShadow
-      // with no room picked the mesh draws in its own colours itself (`pinMaterial`)
-      copy.visible = copyShown(mesh)
-      dress(copy, mesh, saved.material)
-      mesh.add(copy)
-      copies.set(mesh, { copy, source: saved.material, look: looksOf(saved.material) })
-    }
-    // what Pascal batched draws itself while a room is picked
-    syncMembers()
-    // and the wireframe's surfaces on the kinds of mesh not seen yet
-    warmSurfaces()
-    // While the home loads, the viewer may not draw it yet, and a warm-up then builds nothing:
-    // once new copies stop coming, warm up again, the home drawn.
-    if (copies.size !== before) {
-      clearTimeout(warmLater.current)
-      warmLater.current = setTimeout(() => {
-        fade.current.warm = WARM_FRAMES
-        invalidate()
-      }, WARM_SETTLE_MS)
-    }
-  }
-
-  /** Keeps the copies on their meshes: new materials, rebuilt geometry, meshes let go. */
-  const keepCopies = () => {
-    const { copies } = fade.current
-    for (const [mesh, entry] of copies) {
-      const saved = stash.current.meshes.get(mesh)
-      if (!saved || !mesh.parent) {
-        entry.copy.removeFromParent()
-        copies.delete(mesh)
-        continue
-      }
-      // a new material, or the same one finished (Pascal sets a floor's texture once it has loaded)
-      const look = looksOf(saved.material)
-      if (entry.source !== saved.material || entry.look !== look) {
-        entry.source = saved.material
-        entry.look = look
-        dress(entry.copy, mesh, saved.material)
-      }
-      // Pascal moves meshes between its batch and the scene: the copy follows
-      const layers = copyLayers(mesh)
-      if (entry.copy.layers.mask !== layers) entry.copy.layers.mask = layers
-      const geometry = Array.isArray(saved.material) ? mesh.geometry : listView(mesh.geometry)
-      if (entry.copy.geometry !== geometry) entry.copy.geometry = geometry
-      const instanced = mesh as THREE.InstancedMesh
-      if (instanced.isInstancedMesh) (entry.copy as THREE.InstancedMesh).count = instanced.count
-    }
-  }
-
-  const dropCopies = () => {
-    const { copies, materials } = fade.current
-    for (const { copy } of copies.values()) copy.removeFromParent()
-    copies.clear()
-    for (const material of materials.values()) material.dispose()
-    materials.clear()
-  }
-
-  const ease = (value: number, target: number, delta: number) =>
-    target > value ? Math.min(target, value + delta / FADE_S) : Math.max(target, value - delta / FADE_S)
-
-  /** The fade: the room picked comes into colour, the one let go and the rest of the home go out. */
-  const stepRoom = (delta: number) => {
-    const f = fade.current
-    const wanted = roomRef.current
-    const [picked, left] = roomInk.slots
-    if ((f.room?.id ?? null) !== wanted) {
-      const next = wanted ? roomOf(liveSource.current, wanted) : null
-      if (!wanted || next) {
-        if (f.room) {
-          shiftRoomSlot()
-          f.left = f.weight
-          f.leftRoom = f.room
-        }
-        f.room = next
-        // it starts as coloured as it already is: no jump
-        f.weight = f.rest
-        if (next) setRoomOutline(0, next.outline, next.floorY, next.height)
-      }
-    }
-    const before = f.rest + f.weight + f.left
-    f.rest = ease(f.rest, f.room ? 0 : 1, delta)
-    f.weight = f.room ? ease(f.weight, 1, delta) : 0
-    f.left = ease(f.left, 0, delta)
-    roomInk.rest.value = smooth(f.rest)
-    picked.weight.value = smooth(f.weight)
-    left.weight.value = smooth(f.left)
-    const ghosts = f.rest < 1 || f.left > 0
-    const warming = f.warm > 0
-    // only a frame that drew the warm-up counts (none is drawn while the home loads)
-    if (warming && warmDrawn.current) f.warm--
-    warmDrawn.current = false
-    // the warm-up after the scene was ready is done: the loader can go
-    if (readyWarm.current && f.warm === 0) {
-      readyWarm.current = false
-      onWarmedRef.current?.()
-    }
-    kit.ghosts(ghosts || warming)
-    warmer.visible = warming
-    // warmed: the stand-ins go, the specks stay for the next warm-up
-    if (!warming) for (const child of [...warmer.children]) if (child.userData.__warmStandIn) child.removeFromParent()
-    // a room picked: the meshes take the wireframe's surface and the copies draw the colour;
-    // the whole home in colour again: the meshes draw it themselves, and Pascal can batch them
-    ghosting.on = ghosts
-    const shown = `${ghosts}|${warming}|${f.rest > 0}|${f.room?.id ?? ''}|${f.left > 0 ? (f.leftRoom?.id ?? '') : ''}`
-    if (shown !== f.shown) {
-      f.shown = shown
-      // warming, every copy draws: with no room picked it looks exactly as the mesh under it
-      for (const [mesh, { copy }] of f.copies) copy.visible = warming || copyShown(mesh)
-      syncMembers(ghosts || warming)
+      outline.removeFromParent()
+      outline.geometry.dispose()
       invalidate()
     }
-    // the viewer draws on demand: ask for the frames the warm-up needs
-    if (warming) invalidate()
-    if (f.rest + f.weight + f.left !== before) invalidate()
-  }
-
-  /**
-   * Whether a mesh's colour copy draws: while the whole home fades every one does, and once only
-   * the picked room (and the one let go) is in colour, only those reaching into it. The others
-   * would draw nothing, each in a draw of its own.
-   */
-  const copyShown = (mesh: THREE.Mesh) => {
-    const f = fade.current
-    if (!ghosting.on) return false
-    if (f.rest > 0) return true
-    return Boolean((f.room && reaches(mesh, f.room)) || (f.left > 0 && f.leftRoom && reaches(mesh, f.leftRoom)))
-  }
-
-  // The copies go with the wireframe.
-  useEffect(() => () => {
-    dropCopies()
-    fade.current.room = null
-    roomInk.rest.value = 1
-    for (const slot of roomInk.slots) slot.weight.value = 0
-    // biome-ignore lint/correctness/useExhaustiveDependencies: unmount only
-  }, [])
+  }, [room, scene, kit, invalidate])
 
   useFrame((_, delta) => {
     const state = stash.current
-    stepRoom(delta)
     for (const obj of state.hidden.keys()) obj.visible = false
     // Pascal attaches its culler again when batches are rebuilt: keep it off.
     if (pipeline && culling.current && pipeline.isCulled !== culling.current.own) {
@@ -1504,8 +984,6 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
     if (state.elapsed >= RESCAN_INTERVAL_S) {
       state.elapsed = 0
       scan()
-      keepCopies()
-      copyColour()
       return
     }
     // A door or window in motion is rebuilt as new meshes every frame: restyle it every frame, or
@@ -1525,11 +1003,7 @@ export function HomeNoir({ source, keep, hide, room = null, ready = true, onWarm
       const obj = sceneRegistry.nodes.get(id as never)
       if (obj) moving.push(obj)
     }
-    if (moving.length) {
-      scan(moving)
-      // and in colour: a door rebuilt as it swings gets its colour copy in the same frame
-      copyColour()
-    }
+    if (moving.length) scan(moving)
   })
 
   return null
