@@ -226,23 +226,19 @@ export function useHomeLayer({ projectId, source, ready }: { projectId: string; 
   }
 }
 
-/** Inside the viewer's canvas: the wireframe over all but the linked items and the picked room, and their effects. */
-export function HomeScene({ home, pins, selected, layer, onPress, room = null, ready = true, onWarmed }: {
+/** Inside the viewer's canvas: the see-through walls, the picked room's outline, and the devices' effects. */
+export function HomeScene({ home, pins, selected, layer, onPress, room = null }: {
   home: HomeLayer
   pins: PinRefs
   selected: string | null
   layer: FieldKind | null
   onPress: (entityId: string) => void
-  /** The room picked in the explore panel: it develops into its own colours. */
+  /** The room picked in the explore panel: outlined on its floor. */
   room?: string | null
-  /** Whether the viewer has finished loading the scene (and draws it as it will from now on). */
-  ready?: boolean
-  /** Called once the room view's materials are built, after the scene is ready. */
-  onWarmed?: () => void
 }) {
   return (
     <>
-      <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} onWarmed={onWarmed} ready={ready} room={room} source={home.source} />
+      <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
       {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={home.entities} layer={layer} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
     </>
   )
