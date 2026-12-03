@@ -268,7 +268,7 @@ export function HomeOverlay({ home, title, owner = null, pins, selected, layer, 
     <>
       {/* the project and its author on the left: in the devices panel once connected, on their own before */}
       {!home.connected && (
-        <div className="pointer-events-auto absolute top-4 left-4 z-30 grid max-w-[min(20rem,calc(100vw-2rem))] gap-1 rounded-2xl border border-border/60 bg-background/90 px-4 py-3 shadow-lg backdrop-blur">
+        <div data-label-avoid className="pointer-events-auto absolute top-4 left-4 z-30 grid max-w-[min(20rem,calc(100vw-2rem))] gap-1 rounded-2xl border border-border/60 bg-background/90 px-4 py-3 shadow-lg backdrop-blur">
           <b className="font-semibold leading-snug">{title}</b>
           {owner && <span className="truncate font-mono text-[10px] text-muted-foreground">By {owner}</span>}
         </div>
@@ -297,7 +297,7 @@ function ConnectCard({ home }: { home: HomeLayer }) {
 
   if (home.connected) {
     return (
-      <div className="pointer-events-auto absolute bottom-4 left-4 z-30 flex items-center gap-2 rounded-full border border-border/60 bg-background/95 py-1.5 pr-1.5 pl-4 text-sm shadow-lg backdrop-blur">
+      <div data-label-avoid className="pointer-events-auto absolute bottom-4 left-4 z-30 flex items-center gap-2 rounded-full border border-border/60 bg-background/95 py-1.5 pr-1.5 pl-4 text-sm shadow-lg backdrop-blur">
         <i className="size-2 rounded-full bg-[#3ddc97]" />
         <span className="text-muted-foreground">Home Assistant</span>
         <b className="font-medium">{linked} linked</b>
@@ -407,7 +407,7 @@ function QuestionCard({ home }: { home: HomeLayer }) {
 
   if (q.kind === 'area') {
     return (
-      <div className={CARD}>
+      <div className={CARD} data-label-avoid>
         <div className="flex items-baseline justify-between gap-2">
           <b className="font-medium">Which room is "{q.area}"?</b>
           {counter}
@@ -434,7 +434,7 @@ function QuestionCard({ home }: { home: HomeLayer }) {
   const name = home.entities[link.entityId]?.attributes.friendly_name ?? link.entityId
   const canBlink = ['light', 'switch', 'fan', 'media_player'].includes(domainOf(link.entityId))
   return (
-    <div className={CARD}>
+    <div className={CARD} data-label-avoid>
       <div className="flex items-baseline justify-between gap-2">
         <b className="font-medium">Which one is {name}?</b>
         {counter}
@@ -497,7 +497,7 @@ function RoomCard({ home, roomId, onSelect }: { home: HomeLayer; roomId: string;
   const labelOf = (id: string) => things.get(id)?.label ?? nodes[id]?.name ?? nodes[id]?.asset?.name ?? 'an item'
 
   return (
-    <div className={CARD}>
+    <div className={CARD} data-label-avoid>
       <div className="grid min-w-0">
         <b className="truncate font-medium">{name}</b>
         <span className="text-muted-foreground text-xs">
@@ -599,7 +599,7 @@ function LinkCard({ home, itemId, onClose, roomId = null }: { home: HomeLayer; i
   const unlinkedInRoom = inRoom.filter(({ e }) => !linked.some((l) => l.entityId === e.entity_id))
 
   return (
-    <div className={CARD}>
+    <div className={CARD} data-label-avoid>
       <div className="flex items-start justify-between gap-2">
         <div className="grid min-w-0">
           <b className="truncate font-medium">{label}</b>

@@ -314,6 +314,7 @@ export function ExplorePanel({
           <button
             aria-expanded={mobileOpen}
             aria-label="Open explore panel"
+            data-label-avoid
             className="ui-glass pointer-events-auto absolute top-3 right-3 z-20 flex h-11 max-w-[calc(100vw-4.75rem)] items-center gap-2.5 rounded-full pr-4 pl-3 text-left text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             onClick={() => onMobileOpenChange(true)}
             type="button"
@@ -357,6 +358,7 @@ export function ExplorePanel({
       {open ? (
         <aside
           aria-label="Explore project"
+          data-label-avoid
           className="ui-glass corner-smooth pointer-events-auto absolute top-4 right-4 z-20 flex max-h-[calc(100dvh-11rem)] w-[18.25rem] flex-col overflow-hidden rounded-[20px] text-foreground"
         >
           <div className="px-4 pt-3 pb-3.5">
@@ -403,6 +405,7 @@ export function ExplorePanel({
       ) : (
         <aside
           aria-label="Explore project"
+          data-label-avoid
           className="ui-glass pointer-events-auto absolute top-4 right-4 z-20 flex items-center gap-1 rounded-full p-1.5 text-foreground"
         >
           {!embed ? <OutreachLinks /> : null}

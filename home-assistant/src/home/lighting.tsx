@@ -1,10 +1,8 @@
 import { type AnyNodeId, sceneRegistry, useInteractive } from '@pascal-app/core'
-import { useItemLightPool, useViewer } from '@pascal-app/viewer'
+import { useItemLightPool } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { float, instancedDynamicBufferAttribute, mrt, output, smoothstep, uv, vec4 } from 'three/tsl'
-import { SpriteNodeMaterial } from 'three/webgpu'
 
 /* The home's lamps, lit for what Home Assistant says and nothing more.
 
@@ -14,8 +12,8 @@ import { SpriteNodeMaterial } from 'three/webgpu'
    shader. Here Pascal's pool stands down (it does so for a canvas marked as baked), and lamps not
    linked to Home Assistant stay off.
 
-   The linked lamps that are on still all show:
-   - each one glows at its bulb: one instanced sprite for all of them, a single draw, no light;
+   The linked lamps that are on still all show, by the light they give and their fitting's own lit
+   bulb (no halo drawn at the bulb: without a ceiling it floats in the air):
    - lamps near one another (a kitchen's row of downlights) are lit as one light at their middle,
      as bright as all of them, so a room of six takes one slot, not six;
    - the few slots go to the groups that add most to the view. */
@@ -30,12 +28,6 @@ const MERGE_HEIGHT = 1.5
 const REASSIGN = 0.25
 /** Nearer than this (metres squared) a light counts as this near, so one at the eye cannot win alone. */
 const MIN_DISTANCE_SQ = 0.25
-/** At most this many glows. */
-const GLOW_CAPACITY = 256
-/** A glow's size (metres across) for a lamp whose catalog entry gives none. */
-const GLOW_SIZE = 0.22
-/** Strength 1 is a lamp's plain halo at night, read against tone-mapped light colours. */
-const GLOW_GAIN = 3
 
 /** A light the pool can give a slot to. */
 export type LampSource = {
@@ -47,9 +39,6 @@ export type LampSource = {
   color: THREE.ColorRepresentation
   distance: number
   decay?: number
-  /** Its fully-on intensity, so its glow dims with it; no glow without it. */
-  peak?: number
-  glow?: { size: number; strength?: number }
 }
 
 /** The template's own lights (one per Home Assistant light entity), beside Pascal's catalog lamps. */
@@ -79,7 +68,6 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
   const scene = useThree((s) => s.scene)
   const keepRef = useRef(keep)
   keepRef.current = keep
-  const dark = useViewer((s) => s.sceneAppearance.appearance === 'dark')
 
   // Pascal's own pool stands down on this canvas, as it does where a bake owns the lights
   useLayoutEffect(() => {
@@ -96,9 +84,6 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
     off()
     return useInteractive.subscribe(off)
   }, [])
-
-  const glows = useMemo(createGlows, [])
-  useEffect(() => () => glows.dispose(), [glows])
 
   const lights = useRef<(THREE.PointLight | null)[]>([])
   const held = useRef<(Group | null)[]>(Array.from({ length: SLOTS }, () => null))
@@ -133,7 +118,6 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
       light.intensity = THREE.MathUtils.lerp(light.intensity, want, Math.min(1, dt * 12))
       if (want <= 0 && light.intensity < 0.01) light.intensity = 0
     })
-    placeGlows(lit)
   }, 0)
 
   /** Every linked lamp that is on and drawn, and the template's own lights that are on. */
@@ -203,57 +187,13 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
     return next
   }
 
-  /** A glow at the bulb of every lamp that is on, in its colour and as bright as it is. */
-  function placeGlows(lit: Lit[]) {
-    const c = scratch.current.color
-    let count = 0
-    for (const { source, at, intensity } of lit) {
-      if (!source.peak || count >= GLOW_CAPACITY) continue
-      const level = Math.min(1, intensity / source.peak)
-      c.set(source.color).multiplyScalar(GLOW_GAIN * (source.glow?.strength ?? 1) * level * (dark ? 1 : 0.35))
-      glows.positions.setXYZ(count, at.x, at.y, at.z)
-      glows.colors.setXYZ(count, c.r, c.g, c.b)
-      glows.sizes.setX(count, source.glow?.size ?? GLOW_SIZE)
-      count++
-    }
-    glows.sprite.count = count
-    glows.sprite.visible = count > 0
-    glows.positions.needsUpdate = true
-    glows.colors.needsUpdate = true
-    glows.sizes.needsUpdate = true
-  }
-
   return (
     <>
       {Array.from({ length: SLOTS }, (_, i) => (
         <pointLight key={i} castShadow={false} intensity={0} ref={(el) => { lights.current[i] = el }} />
       ))}
-      <primitive object={glows.sprite} />
     </>
   )
-}
-
-/** One instanced sprite for every glow: a soft disc, added over the scene, depth-tested at the bulb. */
-function createGlows() {
-  const positions = new THREE.InstancedBufferAttribute(new Float32Array(GLOW_CAPACITY * 3), 3)
-  const colors = new THREE.InstancedBufferAttribute(new Float32Array(GLOW_CAPACITY * 3), 3)
-  const sizes = new THREE.InstancedBufferAttribute(new Float32Array(GLOW_CAPACITY), 1)
-  for (const attribute of [positions, colors, sizes]) attribute.setUsage(THREE.DynamicDrawUsage)
-  const material = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
-  material.positionNode = instancedDynamicBufferAttribute(positions)
-  material.scaleNode = instancedDynamicBufferAttribute(sizes)
-  material.colorNode = instancedDynamicBufferAttribute(colors, 'vec3')
-  const falloff = smoothstep(float(1), float(0), uv().sub(0.5).length().mul(2))
-  material.opacityNode = falloff.mul(falloff)
-  // nothing into the normals and diffuse colour the ink reads: the whole quad would be an edge there
-  material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
-  material.fog = false
-  const sprite = new THREE.Sprite(material as unknown as THREE.SpriteMaterial)
-  sprite.count = 0
-  sprite.frustumCulled = false
-  sprite.visible = false
-  sprite.renderOrder = 10
-  return { sprite, positions, colors, sizes, dispose: () => material.dispose() }
 }
 
 type Registration = ReturnType<typeof useItemLightPool.getState>['registrations'] extends Map<string, infer R> ? R : never
@@ -263,7 +203,7 @@ function catalogLamp(reg: Registration): LampSource {
   let source = catalogLamps.get(reg)
   if (!source) {
     source = {
-      key: reg.key, color: reg.color, distance: reg.distance, peak: reg.peak, glow: reg.glow,
+      key: reg.key, color: reg.color, distance: reg.distance,
       position: (out) => reg.getWorldPosition(out), intensity: () => reg.getIntensity(),
     }
     catalogLamps.set(reg, source)

@@ -11,6 +11,7 @@ import { RotorEffect } from './effects/RotorEffect'
 import { AlarmEffect, ContactEffect, LeakEffect, LockEffect, ModelOpening, MotionEffect, OpeningEffect, SirenEffect, SmokeEffect } from './effects/SafetyEffects'
 import { EnergyEffect, HeaterEffect, RobotEffect, WaterEffect } from './effects/UtilityEffects'
 import { livePosition } from './effects/common'
+import { shownTags } from './explore/RoomLabels'
 import { AlertEffect, DoorbellEffect, MistEffect, PresenceEffect, SignalEffect, WeatherEffect } from './effects/PeopleEffects'
 
 /** Where rain and snow fall: round the home, a few metres past its rooms. */
@@ -152,12 +153,15 @@ function fieldInput(area: Area, layer: FieldKind | null, devices: HomeDevice[], 
 }
 
 /** Pins closer than this on screen (px) are drawn as one, with a count of the others. */
-const PIN_GAP = 26
+const PIN_GAP = 34
+/** A pin's radius on screen (px): `size-7`. */
+const PIN_R = 14
 
 /**
  * Moves the DOM pins onto their devices every frame, and groups pins that would overlap: the first
  * keeps its place and shows "+n" for the ones under it, which reappear as the camera moves closer.
- * The selected device's pin always shows, and is never hidden under another.
+ * A pin under a room's tag hides too. The selected device's pin always shows, and is never hidden
+ * under another.
  */
 function PinTracker({ devices, pins, selected }: { devices: HomeDevice[]; pins: PinRefs; selected: string | null }) {
   const camera = useThree((s) => s.camera)
@@ -185,6 +189,11 @@ function PinTracker({ devices, pins, selected }: { devices: HomeDevice[]; pins: 
       // from under the pointer.)
       el.style.translate = `calc(${x}px - 50%) calc(${y}px - 50%)`
       if (v.z > 1) {
+        el.style.visibility = 'hidden'
+        continue
+      }
+      // under a room's tag: hidden until zoomed in, as a tag with no room folds (the selected one stays)
+      if (d.entityId !== selected && shownTags.some((t) => x > t.left - PIN_R && x < t.right + PIN_R && y > t.top - PIN_R && y < t.bottom + PIN_R)) {
         el.style.visibility = 'hidden'
         continue
       }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { passWheel } from './passWheel'
 import {
   openness,
   TOGGLE_DOMAINS,
@@ -721,6 +722,7 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
         const on = lit(e)
         return (
           <button key={d.entityId} type="button" ref={(el) => void (pins.current[d.entityId] = el)} data-entity={d.entityId}
+            onWheel={passWheel}
             aria-label={focused && toggles(e) ? `Turn ${nameOf(e)} ${isOn(e) ? 'off' : 'on'}` : `Open ${nameOf(e)}`}
             onClick={(ev) => {
               // a grouped pin zooms in on its group, so its pins spread apart; clicked again
@@ -782,7 +784,7 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
 
       {/* the device list, by room */}
       {/* ends above the Home Assistant pill at the bottom left (bottom-4, about 3rem tall) */}
-      <aside aria-label="Devices" className="pointer-events-auto absolute top-4 left-4 flex max-h-[calc(100%-6rem)] w-72 flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 shadow-lg backdrop-blur">
+      <aside aria-label="Devices" data-label-avoid className="pointer-events-auto absolute top-4 left-4 flex max-h-[calc(100%-6rem)] w-72 flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 shadow-lg backdrop-blur">
         <header className="grid gap-1 border-border/60 border-b px-4 py-3">
           <b className="font-semibold leading-snug">{title}</b>
           {owner && <span className="truncate font-mono text-[10px] text-muted-foreground">By {owner}</span>}
@@ -807,7 +809,7 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
 
       {/* the selected device's card */}
       {sel && (
-        <section key={sel.entity_id} aria-label={`${nameOf(sel)} controls`} className="ui-scroll pointer-events-auto absolute top-[var(--card-top,1rem)] right-[var(--card-right,1rem)] flex max-h-[calc(100%-var(--card-top,1rem)-1rem)] w-80 flex-col gap-4 overflow-y-auto rounded-2xl border border-border/60 bg-background/90 p-4 shadow-lg backdrop-blur">
+        <section key={sel.entity_id} aria-label={`${nameOf(sel)} controls`} data-label-avoid className="ui-scroll pointer-events-auto absolute top-[var(--card-top,1rem)] right-[var(--card-right,1rem)] flex max-h-[calc(100%-var(--card-top,1rem)-1rem)] w-80 flex-col gap-4 overflow-y-auto rounded-2xl border border-border/60 bg-background/90 p-4 shadow-lg backdrop-blur">
           <header className="flex items-center gap-3">
             <button type="button" onClick={() => onSelect(null)} aria-label="Back to all devices" className="grid size-8 place-items-center rounded-full hover:bg-foreground/5">
               <Svg><path d="m15 18-6-6 6-6" /></Svg>
