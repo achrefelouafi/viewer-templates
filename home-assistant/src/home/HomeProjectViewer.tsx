@@ -11,6 +11,7 @@ import { CameraRig, type CameraView } from './CameraRig'
 import type { Area, FieldKind } from './entities'
 import { livePosition } from './effects/common'
 import { type HomeLayer, HomeOverlay, HomeScene, useHomeLayer } from './HomeLayer'
+import { KeyShadowOnChange, LampLights } from './lighting'
 import { ExplorePanel, useSceneLevels } from './explore/ExplorePanel'
 import { RoomLabels } from './explore/RoomLabels'
 import { useIsCompact } from './explore/useIsCompact'
@@ -213,6 +214,9 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
       {/* as the guided tour: no daylight sky, so its Noir or paper theme and light rig show */}
       <Viewer daylight={false} defaultRender={{ shading: 'rendered' }} onSceneReadyChange={onSceneReady} renderContext="viewer" sceneReadyKey={sceneKey} selectionManager="custom" useBvh={false}>
         <SceneEnvironment />
+        {/* a few lights for the linked lamps that are on, in place of Pascal's pool; the key's shadow on change only */}
+        <LampLights keep={home.kept} />
+        <KeyShadowOnChange />
         <CameraRig device={device} group={group} home={view} />
         {import.meta.env.DEV && <DevHandle />}
         <InteractiveSystem />

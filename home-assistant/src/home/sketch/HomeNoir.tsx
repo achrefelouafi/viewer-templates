@@ -76,13 +76,13 @@ function tourAppearance(dark: boolean) {
     background: palette.bg,
     backgroundSky: null,
     ground: palette.ground,
-    ambient: { color: '#ffffff', intensity: dark ? 0.55 : 1.1 },
-    hemi: dark
-      ? { sky: '#ffffff', ground: '#0b0b0b', intensity: 0.9 }
-      : { sky: '#ffffff', ground: '#d6d6d6', intensity: 1.2 },
+    // One key light and the ambient only: every light lengthens every lit material's shader. The
+    // hemisphere and the back fill are folded into the ambient (Pascal mounts no hemisphere
+    // without `hemi`), and the key's shadow redraws only on change (`KeyShadowOnChange`).
+    ambient: { color: '#ffffff', intensity: dark ? 1.15 : 2 },
+    hemi: undefined,
     lights: [
       { position: [-9, 16, 8] as [number, number, number], color: '#ffffff', intensity: dark ? 2.2 : 2.4, castShadow: true },
-      { position: [10, 6, -10] as [number, number, number], color: '#ffffff', intensity: dark ? 0.6 : 0.5 },
     ],
     toneMappingExposure: 1,
     postprocessing: { ambientOcclusion: true, colorGrading: false },
