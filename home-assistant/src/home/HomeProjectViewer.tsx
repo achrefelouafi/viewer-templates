@@ -10,7 +10,7 @@ import { pluginInstallStateOf, publishedSceneSetup } from '../runtime/plugins'
 import { CameraRig, type CameraView } from './CameraRig'
 import type { Area, FieldKind } from './entities'
 import { livePosition } from './effects/common'
-import { HomeLoader } from './HomeAssistantLogo'
+import { HomeLoader, useSplashFade } from './Splash'
 import { type HomeLayer, HomeOverlay, HomeScene, useHomeLayer } from './HomeLayer'
 import { KeyShadowOnChange, LampLights } from './lighting'
 import { ExplorePanel, useSceneLevels } from './explore/ExplorePanel'
@@ -74,10 +74,12 @@ export function HomeProjectViewer({ scene, runtimeRevision }: { scene: SceneResp
   }, [graph, project.id, project.name, runtimeRevision])
   useEffect(() => () => useScene.getState().unloadScene(), [])
 
+  // the loader stays until the 3D draws smoothly, then fades out over it
+  const loader = useSplashFade(!sceneReady)
   return (
     <main className="relative h-full overflow-hidden" data-state={sceneReady ? 'ready' : 'loading'}>
       {mounted && <HomeStage ownerName={project.owner?.displayName ?? null} projectId={project.id} title={project.name || 'Home'} sceneReady={sceneReady} onSceneReady={setSceneReady} sceneKey={`${project.id}:${runtimeRevision}`} />}
-      {!sceneReady && <HomeLoader />}
+      {loader.mounted && <HomeLoader leaving={loader.leaving} />}
     </main>
   )
 }

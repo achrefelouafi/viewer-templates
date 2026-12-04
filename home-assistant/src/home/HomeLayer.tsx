@@ -7,6 +7,7 @@ import { useHass } from './hass/connection'
 import { HomeEffects, type PinRefs } from './HomeEffects'
 import { HomeAssistantLogo } from './HomeAssistantLogo'
 import { HomePanel } from './HomePanel'
+import { HomeSignIn, useSplashFade } from './Splash'
 import { anchorOf, type EntityInfo, entityInfos, type Link, linkHome, type LinkReport, wantsOf } from './link/match'
 import { formatReport } from './link/report'
 import { type GraphNodes, polygonOf, readThings, type Room, type Thing } from './link/scene'
@@ -300,52 +301,22 @@ export function HomeOverlay({ home, title, owner = null, pins, selected, layer, 
 }
 
 function ConnectCard({ home }: { home: HomeLayer }) {
-  const { status, error, hassUrl, signIn, disconnect } = useHass()
-  const [address, setAddress] = useState(hassUrl)
-  useEffect(() => setAddress(hassUrl), [hassUrl])
-  const busy = status === 'redirecting' || status === 'connecting'
+  const disconnect = useHass((s) => s.disconnect)
   const linked = home.links.filter((l) => l.thingId).length
-
-  if (home.connected) {
-    return (
+  // the whole screen until connected, the one thing to do first; then it fades out over the 3D
+  const signIn = useSplashFade(!home.connected)
+  return (
+    <>
+      {signIn.mounted && <HomeSignIn leaving={signIn.leaving} />}
+      {home.connected && (
       <div data-label-avoid className="pointer-events-auto absolute bottom-4 left-4 z-30 flex items-center gap-2 rounded-full border border-border/60 bg-background/95 py-1.5 pr-1.5 pl-4 text-sm shadow-lg backdrop-blur">
         <i className="size-2 rounded-full bg-[#3ddc97]" />
         <span className="text-muted-foreground">Home Assistant</span>
         <b className="font-medium">{linked} linked</b>
         <DisconnectButton onDisconnect={disconnect} />
       </div>
-    )
-  }
-  return (
-    // in the middle of the view until connected: the one thing to do first
-    <div className="pointer-events-auto absolute top-1/2 left-1/2 z-30 w-[min(20rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2">
-      <form
-          className="grid gap-3 rounded-2xl border border-border/60 bg-background/95 p-4 text-sm shadow-lg backdrop-blur"
-          onSubmit={(ev) => {
-            ev.preventDefault()
-            void signIn(address)
-          }}
-        >
-          <div className="grid gap-1">
-            <b className="font-medium">Connect Home Assistant</b>
-            <span className="text-muted-foreground text-xs">Your Home Assistant's address, as you open it in this browser. You sign in on its own page, in a window that opens.</span>
-          </div>
-          <input
-            aria-label="Home Assistant address"
-            className="h-9 rounded-full border border-border bg-background px-3.5 outline-none focus:border-foreground/40"
-            disabled={busy}
-            onChange={(ev) => setAddress(ev.target.value)}
-            placeholder="https://myhome.duckdns.org"
-            value={address}
-          />
-          <p aria-live="polite" className="min-h-4 text-[#ff4d4f] text-xs" role="alert">{error}</p>
-          <div className="flex justify-end gap-2">
-            <Button className="rounded-full" disabled={busy || !address.trim()} size="sm" type="submit">
-              {status === 'redirecting' ? 'Signing in…' : status === 'connecting' ? 'Connecting…' : 'Sign in'}
-            </Button>
-          </div>
-        </form>
-    </div>
+      )}
+    </>
   )
 }
 

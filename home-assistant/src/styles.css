@@ -510,12 +510,23 @@ html.dark[data-ui-style="glass"] :is(.ui-glass, .tour-glass) {
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
 }
 
-/* The Home Assistant loader (`HomeLoader`): the logo breathes, a ring goes out from it. */
-@keyframes ha-loader-breathe { 0%, 100% { transform: scale(1); opacity: 0.85; } 50% { transform: scale(1.06); opacity: 1; } }
-@keyframes ha-loader-ring { 0% { transform: scale(0.7); opacity: 0.55; } 100% { transform: scale(1.6); opacity: 0; } }
-.ha-loader-logo { animation: ha-loader-breathe 1.6s ease-in-out infinite; }
-.ha-loader-ring { border-width: 2px; border-style: solid; animation: ha-loader-ring 1.6s ease-out infinite; }
+/* the loader and the sign-in (Splash.tsx) */
+@keyframes splash-bar { 0% { left: -33%; } 100% { left: 100%; } }
+@keyframes splash-dot { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@keyframes splash-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* on its own layer from the start, so the fade needs no repaint when it begins */
+.splash-frame { will-change: opacity; }
+.splash { animation: splash-in 0.5s ease-out both; }
+/* connected: the sign-in fades away and its content lifts off, over the 3D (SIGN_IN_FADE_MS) */
+@keyframes splash-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes splash-out-content { from { opacity: 1; transform: none; filter: blur(0); } to { opacity: 0; transform: translateY(-10px) scale(0.98); filter: blur(4px); } }
+.splash-out { animation: splash-out 0.7s ease-in-out both; }
+.splash-out > :last-child { animation: splash-out-content 0.45s ease-in both; }
+.splash-bar { animation: splash-bar 1.3s cubic-bezier(0.6, 0, 0.4, 1) infinite; }
+.splash-dot { animation: splash-dot 1.6s ease-in-out infinite; }
+/* the grid fades out toward the edges */
+.splash-grid { mask-image: radial-gradient(ellipse 75% 70% at 50% 50%, #000 35%, transparent 100%); }
 @media (prefers-reduced-motion: reduce) {
-  .ha-loader-logo, .ha-loader-ring { animation: none; }
-  .ha-loader-ring { opacity: 0; }
+  .splash, .splash-bar, .splash-dot, .splash-out > :last-child { animation: none; }
+  .splash-out { animation-duration: 0.01s; }
 }
