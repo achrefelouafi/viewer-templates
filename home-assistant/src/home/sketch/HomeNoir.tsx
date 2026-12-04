@@ -4,7 +4,7 @@ import type { ViewerSource } from '@pascal-app/viewer/ui'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { and, length, mix, mrt, oneMinus, output, positionWorld, pow, screenSize, screenUV, smoothstep, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { and, float, Fn, If, int, length, Loop, mix, mrt, oneMinus, output, positionWorld, pow, screenSize, screenUV, select, smoothstep, uniform, uniformArray, uv, vec2, vec4 } from 'three/tsl'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type NodeMaterial } from 'three/webgpu'
 import { planEdges } from '../../theme'
 import { type DevelopRoom, roomOf } from './roomInk'
@@ -176,6 +176,151 @@ function cutMaterials(material: THREE.Material | THREE.Material[], cutY: CutUnif
   return Array.isArray(material) ? material.map((m) => cutSurface(m, cutY)) : cutSurface(material, cutY)
 }
 
+/**
+ * The room fade: while a room is picked, everything outside it is blended into the backdrop's
+ * gradient, as far as the palette's `fade` says. It is a colour fade, not transparency: every surface stays
+ * solid, so nothing is sorted or drawn twice, Pascal's ink and shading keep their depth and
+ * normals, and see-through dither (which the ink would outline pixel by pixel) is not needed.
+ *
+ * Every material gets the fade once, when the plan first sees it (behind the loader), and keeps it:
+ * picking a room only sets uniforms, so no shader is ever built for it. With no room picked the
+ * fade is one uniform branch per pixel; with one, a point-in-outline test over the room's corners.
+ */
+/** How far past its outline a room keeps what is there (m): its walls straddle the outline. */
+const ROOM_FADE_MARGIN = 0.3
+/** The most outline corners the shader takes (a longer outline is thinned to this). */
+const ROOM_FADE_POINTS = 96
+/** How long the fade takes to come in or go (s). */
+const ROOM_FADE_SECONDS = 0.35
+
+type Fade = ReturnType<typeof createFade>
+
+function createFade(backdrop: Parameters<typeof mix>[1], fade: number) {
+  /** 0 with no room picked, 1 with one: eased in and out by `HomeNoir`. */
+  const amount = uniform(0)
+  /** How far the outside blends into the backdrop (the palette's `fade`). */
+  const strength = uniform(fade)
+  const count = uniform(0, 'int')
+  const points = uniformArray(Array.from({ length: ROOM_FADE_POINTS }, () => new THREE.Vector2()), 'vec2')
+  // an outline corner, typed as the vec2 it is (the array's element is typed loosely)
+  const corner = (index: Parameters<typeof points.element>[0]) => points.element(index) as unknown as ReturnType<typeof vec2>
+  /** The room's height range (world, m): the storey's floor to its ceiling. */
+  const yMin = uniform(0)
+  const yMax = uniform(0)
+
+  // How faded this pixel is: 0 in the room (or with none picked), up to 1 - opacity outside it.
+  const outside = Fn(() => {
+    const faded = float(0).toVar()
+    If(amount.greaterThan(0), () => {
+      const p = positionWorld
+      const inside = float(0).toVar()
+      If(p.y.greaterThan(yMin).and(p.y.lessThan(yMax)), () => {
+        // even-odd rule over the outline's edges, (x, z) world, and the nearest edge's distance
+        const near = float(1e6).toVar()
+        const j = int(count.sub(1)).toVar()
+        Loop({ start: int(0), end: count, type: 'int', condition: '<' }, ({ i }) => {
+          const a = corner(i)
+          const b = corner(j)
+          const aAbove = select(a.y.greaterThan(p.z), float(1), float(0))
+          const bAbove = select(b.y.greaterThan(p.z), float(1), float(0))
+          const crossX = b.x.sub(a.x).mul(p.z.sub(a.y)).div(b.y.sub(a.y)).add(a.x)
+          If(aAbove.notEqual(bAbove).and(p.x.lessThan(crossX)), () => {
+            inside.assign(oneMinus(inside))
+          })
+          const ab = b.sub(a)
+          const ap = vec2(p.x, p.z).sub(a)
+          const t = ap.dot(ab).div(ab.dot(ab).max(1e-6)).clamp(0, 1)
+          near.assign(near.min(ap.sub(ab.mul(t)).length()))
+          j.assign(i)
+        })
+        // the room's own walls, which straddle its outline, stay whole
+        If(near.lessThan(ROOM_FADE_MARGIN), () => {
+          inside.assign(1)
+        })
+      })
+      faded.assign(amount.mul(oneMinus(inside)).mul(strength))
+    })
+    return faded
+  })
+
+  // every material given the fade, and the output it had before (strong: given back on unmount)
+  const original = new Map<NodeMaterial, NodeMaterial['outputNode']>()
+  /** Gives a node material the fade, in place, once. Its output (lit, before tone mapping) blends toward the backdrop. */
+  const patch = (material: NodeMaterial) => {
+    if (original.has(material)) return
+    original.set(material, material.outputNode)
+    const base = (material.outputNode ?? output) as typeof output
+    material.outputNode = vec4(mix(base.rgb, backdrop, outside()), base.a)
+    material.needsUpdate = true
+  }
+  /** Whether a material has the fade (patched, or one of the plain materials' twins). */
+  const has = (material: THREE.Material) => original.has(material as NodeMaterial)
+  /** Takes the fade off every material it was put on (they draw as Pascal made them again). */
+  const unpatchAll = () => {
+    for (const [material, before] of original) {
+      material.outputNode = before ?? null
+      material.needsUpdate = true
+    }
+    original.clear()
+  }
+
+  /** The picked room: its outline (world x, z), floor and height. */
+  const room = (picked: DevelopRoom, floorY: number) => {
+    const step = Math.max(1, Math.ceil(picked.outline.length / ROOM_FADE_POINTS))
+    let n = 0
+    for (let i = 0; i < picked.outline.length && n < ROOM_FADE_POINTS; i += step) {
+      const [x, z] = picked.outline[i]!
+      ;(points.array[n++] as THREE.Vector2).set(x, z)
+    }
+    count.value = n
+    yMin.value = floorY - FLOOR_SLACK
+    // past the ceiling by a slab: the tops of the room's walls are the room's
+    yMax.value = floorY + picked.height + FLOOR_SLACK
+  }
+
+  return { amount, strength, patch, has, unpatchAll, room }
+}
+
+const fadeTwins = new WeakMap<THREE.Material, THREE.Material>()
+/** A plain three.js material's node twin, made once and shared, so the fade can go on it. */
+function fadeTwin(source: THREE.Material, fade: Fade): THREE.Material {
+  const known = fadeTwins.get(source)
+  if (known) return known
+  let made: NodeMaterial
+  try {
+    if ((source as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) {
+      made = new MeshPhysicalNodeMaterial()
+      THREE.MeshPhysicalMaterial.prototype.copy.call(made, source as THREE.MeshPhysicalMaterial)
+    } else if ((source as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+      made = new MeshStandardNodeMaterial()
+      THREE.MeshStandardMaterial.prototype.copy.call(made, source as THREE.MeshStandardMaterial)
+    } else return source
+  } catch {
+    return source
+  }
+  made.userData.__fadeOf = source
+  fade.patch(made)
+  fadeTwins.set(source, made)
+  return made
+}
+
+/**
+ * A mesh's material(s) with the room fade: node materials get it in place, plain three.js ones are
+ * swapped for their node twins (shared, so batches stay batched). Hit boxes, hidden materials and
+ * the plan's own are left alone. Returns what the mesh should wear.
+ */
+function fadeMaterials(material: THREE.Material | THREE.Material[], fade: Fade, twins: boolean): THREE.Material | THREE.Material[] {
+  const one = (m: THREE.Material): THREE.Material => {
+    if (!m || m.visible === false || isTourMaterial(m) || fade.has(m)) return m
+    if ((m as NodeMaterial).isNodeMaterial) {
+      fade.patch(m as NodeMaterial)
+      return m
+    }
+    return twins ? fadeTwin(m, fade) : m
+  }
+  return Array.isArray(material) ? material.map(one) : one(material)
+}
+
 type Palette = {
   bg: string
   ground: string
@@ -187,6 +332,12 @@ type Palette = {
   room: string
   /** The top of a wall cut open while a room is picked: one flat tone, like a section's poché (minimal's `section`). */
   section: string
+  /**
+   * How far what lies outside a picked room blends into the backdrop (0 to 1). The blend is in the
+   * renderer's linear light, where a dark backdrop dims by about half and a light one washes out
+   * fast: the light theme blends less, so both dim alike and keep their colours and textures.
+   */
+  fade: number
 }
 
 /** The guided tour's X-ray (`pascal/src/tour/ink.ts` THEMES): the ground and ink edges; walls keep their own colours. */
@@ -199,6 +350,7 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
     wallEdgeOpacity: 0.6,
     room: '#00aaff',
     section: '#5b5f66',
+    fade: 0.9,
   },
   paper: {
     bg: '#f2f1ec',
@@ -208,6 +360,7 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
     wallEdgeOpacity: 0.6,
     room: '#00aaff',
     section: '#a9abb1',
+    fade: 0.4,
   },
 }
 
@@ -452,6 +605,10 @@ type MeshStash = {
   edge: THREE.LineSegments | null
   /** The wireframe's surface pinned on it (`pinMaterial`), if any. */
   surface?: THREE.Material
+  /** Its own plain three.js material(s), while it wears their node twins for the room fade (`fadeMaterials`). */
+  fadeFrom?: THREE.Material | THREE.Material[]
+  /** What the fade left on it: anything else there now is Pascal's new material, to fade again. */
+  worn?: THREE.Material | THREE.Material[]
   /** The kind of the graph node it belongs to, and its storey: what the room cut opens. */
   kind?: string | null
   levelId?: string | null
@@ -721,13 +878,21 @@ function ownership(mesh: THREE.Object3D, owners: Map<THREE.Object3D, NodeOwner>,
 }
 
 function createKit(palette: Palette) {
-  // The site's ground in the Noir near-black, whatever finish the project gives it, lighter in the
-  // middle of the screen: a soft light the plan stands in front of, wherever the camera goes.
-  const ground = new MeshStandardNodeMaterial({ color: palette.ground, roughness: 1, metalness: 0 })
+  // One flat light in the middle of the screen, darker toward its edges: a 2D radial gradient that
+  // stays put wherever the camera looks, down at the ground or up at the sky. The ground and the
+  // backdrop behind everything (`ScreenBackdrop`) both wear it, unlit, so they meet without a seam.
   const groundEdge = uniform(new THREE.Color(palette.ground))
   const groundGlow = uniform(new THREE.Color(palette.glow))
   const fromMiddle = length(screenUV.sub(0.5).mul(vec2(screenSize.x.div(screenSize.y), 1)))
-  ground.colorNode = mix(groundGlow, groundEdge, smoothstep(0.05, 0.85, fromMiddle))
+  const screenGlow = mix(groundGlow, groundEdge, smoothstep(0.05, 0.85, fromMiddle))
+  // the site's ground, whatever finish the project gives it
+  const ground = new MeshBasicNodeMaterial({ color: palette.ground })
+  ground.colorNode = screenGlow
+  // the backdrop: the inside of a sphere around the camera
+  const backdrop = new MeshBasicNodeMaterial({ side: THREE.BackSide, fog: false })
+  backdrop.colorNode = screenGlow
+  // what lies outside a picked room fades into that same gradient
+  const fade = createFade(screenGlow, palette.fade)
   const wallEdge = new LineBasicNodeMaterial({ color: palette.edge, transparent: true, opacity: palette.wallEdgeOpacity, depthWrite: false })
   // Draws nothing: the mesh stays in the scene (and visible), so what Pascal parents under it still draws.
   const none = new MeshStandardNodeMaterial({ visible: false })
@@ -735,12 +900,14 @@ function createKit(palette: Palette) {
   // thin bright core, and a soft halo either side added to the floor under it. Steady, not
   // pulsing: a pulse would draw a frame every frame while a room is picked.
   const roomColor = uniform(new THREE.Color(palette.room))
+  const sectionColor = uniform(new THREE.Color(palette.section))
   // The room cut: walls drawn below `cutY` (world, m) only; far above everything until a room is picked.
   const cutY = uniform(NO_CUT)
-  const sectionColor = uniform(new THREE.Color(palette.section))
   // The lid over the cut walls (`wallLid`): flat, facing up.
   const section = new MeshBasicNodeMaterial()
   section.colorNode = sectionColor
+  // the lid over the cut walls fades with them
+  fade.patch(section)
   const onFloor = { depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }
   const outline = new MeshBasicNodeMaterial(onFloor)
   outline.colorNode = roomColor.mul(OUTLINE_CORE_STRENGTH)
@@ -752,11 +919,11 @@ function createKit(palette: Palette) {
   // Lines and the outline write nothing to the scene pass's normals and diffuse colour (as Pascal's
   // own dust and light glows do), so the screen-space ink doesn't draw around them.
   for (const material of [wallEdge, outline, halo]) material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
-  for (const material of [ground, wallEdge, none, outline, halo, section]) material.userData.__tourNoir = true
+  for (const material of [ground, backdrop, wallEdge, none, outline, halo, section]) material.userData.__tourNoir = true
   // the edge lines are a setting (`planEdges`), off unless the visitor turns them on
   wallEdge.visible = false
   return {
-    ground, wallEdge, none, outline, halo, section, cutY,
+    ground, backdrop, wallEdge, none, outline, halo, section, cutY, fade,
     /** Whether the wireframe draws its edge lines. */
     edges(on: boolean) {
       wallEdge.visible = on
@@ -769,9 +936,10 @@ function createKit(palette: Palette) {
       wallEdge.opacity = next.wallEdgeOpacity
       roomColor.value.set(next.room)
       sectionColor.value.set(next.section)
+      fade.strength.value = next.fade
     },
     dispose() {
-      for (const material of [ground, wallEdge, none, outline, halo, section]) material.dispose()
+      for (const material of [ground, backdrop, wallEdge, none, outline, halo, section]) material.dispose()
     },
   }
 }
@@ -954,6 +1122,40 @@ function outlineMesh(room: DevelopRoom, floorY: number, materials: { outline: TH
  * @param hide node kinds to leave out of the drawing altogether (the lab has no ceilings)
  * @param room the zone the visitor picked: an outline on its floor
  */
+/**
+ * The backdrop behind everything: a sphere around the camera, seen from inside, wearing the screen's
+ * radial gradient, so the sky shows the same light in the middle as the ground. It follows the
+ * camera (moved before each draw), sits well inside the far plane and writes depth there, so
+ * Pascal's pipeline treats it as the scene's own (its temporal smoothing leaves the far plane black).
+ * It casts and takes no shadow, and pointers go through it.
+ */
+function useScreenBackdrop(material: THREE.Material) {
+  const scene = useThree((s) => s.scene)
+  const mesh = useMemo(() => {
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), material)
+    sphere.name = 'home-screen-backdrop'
+    sphere.frustumCulled = false
+    sphere.castShadow = false
+    sphere.receiveShadow = false
+    sphere.renderOrder = -1000
+    sphere.raycast = () => {}
+    sphere.layers.set(SCENE_LAYER)
+    return sphere
+  }, [material])
+  useEffect(() => {
+    scene.add(mesh)
+    return () => {
+      scene.remove(mesh)
+      mesh.geometry.dispose()
+    }
+  }, [scene, mesh])
+  // before Pascal draws (priority 1): centred on the camera, halfway to its far plane
+  useFrame(({ camera }) => {
+    mesh.position.copy(camera.position)
+    mesh.scale.setScalar((camera as THREE.PerspectiveCamera).far * 0.5)
+  })
+}
+
 export function HomeNoir({ source, keep, hide, room = null }: {
   source: ViewerSource
   keep: ReadonlySet<string>
@@ -1158,11 +1360,19 @@ export function HomeNoir({ source, keep, hide, room = null }: {
           known.geometryUuid = mesh.geometry.uuid
           changed = true
         }
+        // Pascal gave it a material of its own since: the fade goes on that one too
+        if (known.role !== 'none' && known.role !== 'ground' && mesh.material !== known.worn && !isTourMaterial(mesh.material)) {
+          if (fadeMesh(mesh, known)) changed = true
+        }
         return
       }
       if (materialIsInvisibleHitbox(mesh.material) || !mesh.visible || isTourMaterial(mesh.material)) return
       // Home Assistant's things keep their colours: connected nodes, and all that isn't the graph's.
-      if (ownership(mesh, owners, keepRef.current) !== 'graph') return
+      // A connected node still fades outside a picked room, as everything else does (its effects
+      // draw beside it and never touch its own materials, so plain ones get their node twins too).
+      const owned = ownership(mesh, owners, keepRef.current)
+      if (owned === 'kept') fadeKept(mesh)
+      if (owned !== 'graph') return
       // what the plan leaves out (ceilings): its surface draws nothing. Never `visible = false`: Pascal
       // hangs a ceiling's items (the fans) under its mesh, and they would vanish with it
       const kind = hide?.size ? ownerKind(mesh, owners) : null
@@ -1182,6 +1392,7 @@ export function HomeNoir({ source, keep, hide, room = null }: {
       }
       meshes.set(mesh, saved)
       if (pinned(role)) pinMaterial(mesh, kit.none, saved)
+      else fadeMesh(mesh, saved)
       mesh.castShadow = false
       mesh.receiveShadow = role === 'floor'
       changed = true
@@ -1190,8 +1401,39 @@ export function HomeNoir({ source, keep, hide, room = null }: {
     if (changed) invalidate()
   }
 
+  /**
+   * Gives a mesh the room fade (`fadeMaterials`), now, while the plan is drawn for the first time:
+   * a room pick then builds no shader. Whether its material was swapped for a twin.
+   */
+  const fadeMesh = (mesh: THREE.Mesh, saved: MeshStash) => {
+    const before = mesh.material
+    const next = fadeMaterials(before, kit.fade, true)
+    const swapped = Array.isArray(before) && Array.isArray(next) ? next.some((m, i) => m !== before[i]) : next !== before
+    if (swapped) {
+      saved.fadeFrom = before
+      mesh.material = next
+    }
+    saved.worn = mesh.material
+    return swapped
+  }
+
+  /** Connected nodes' meshes given their fade twins, with what they wore before. */
+  const keptFaded = useRef(new Map<THREE.Mesh, { from: THREE.Material | THREE.Material[]; worn: THREE.Material | THREE.Material[] }>())
+  const fadeKept = (mesh: THREE.Mesh) => {
+    const known = keptFaded.current.get(mesh)
+    if (known && mesh.material === known.worn) return
+    const before = mesh.material
+    const next = fadeMaterials(before, kit.fade, true)
+    const swapped = Array.isArray(before) && Array.isArray(next) ? next.some((m, i) => m !== before[i]) : next !== before
+    if (!swapped) return
+    mesh.material = next
+    keptFaded.current.set(mesh, { from: before, worn: next })
+  }
+
   const restore = (mesh: THREE.Mesh, saved: MeshStash) => {
     uncut(mesh)
+    // its own plain material back, where the fade's twin is still on
+    if (saved.fadeFrom && mesh.material === saved.worn) mesh.material = saved.fadeFrom
     saved.edge?.removeFromParent()
     saved.edge?.geometry.dispose()
     if (saved.surface) unpinMaterial(mesh, saved)
@@ -1208,6 +1450,9 @@ export function HomeNoir({ source, keep, hide, room = null }: {
       state.meshes.clear()
       for (const [obj, visible] of state.hidden) obj.visible = visible
       state.hidden.clear()
+      for (const [mesh, { from, worn }] of keptFaded.current) if (mesh.material === worn) mesh.material = from
+      keptFaded.current.clear()
+      kit.fade.unpatchAll()
       kit.dispose()
       invalidate()
     }
@@ -1269,6 +1514,21 @@ export function HomeNoir({ source, keep, hide, room = null }: {
     }
   }, [pipeline, invalidate])
 
+  // The room fade, eased in and out over `ROOM_FADE_SECONDS`: a frame is asked for until it is there.
+  const fadeTarget = useRef(0)
+  const fadeAt = useRef(0)
+  useFrame((_, delta) => {
+    const at = fadeAt.current
+    const target = fadeTarget.current
+    if (at === target) return
+    // a stalled frame (the cut's first build) does not skip the fade
+    const step = Math.min(delta, 1 / 30) / ROOM_FADE_SECONDS
+    const next = target > at ? Math.min(target, at + step) : Math.max(target, at - step)
+    fadeAt.current = next
+    kit.fade.amount.value = next * next * (3 - 2 * next)
+    invalidate()
+  })
+
   // The room picked: an outline on its floor. The home stays as it is, in colour.
   useEffect(() => {
     const picked = room ? roomOf(liveSource.current, room) : null
@@ -1280,6 +1540,9 @@ export function HomeNoir({ source, keep, hide, room = null }: {
     cutting.current = { levelId: picked.levelId }
     kit.cutY.value = floorY + CUT_HEIGHT
     applyCut()
+    // the rest of the plan fades: uniforms only, no shader is built
+    kit.fade.room(picked, floorY)
+    fadeTarget.current = 1
     // Pascal draws doors, windows and what hangs on walls from shared batches, in their own
     // materials. An empty live override on their walls (what a drag puts there; it changes nothing)
     // takes them out, so each draws itself, cut; when it goes they join their batches again, whole.
@@ -1289,6 +1552,7 @@ export function HomeNoir({ source, keep, hide, room = null }: {
     stash.current.burst = CUT_BURST_FRAMES
     invalidate()
     return () => {
+      fadeTarget.current = 0
       cutting.current = null
       kit.cutY.value = NO_CUT
       applyCut()
@@ -1365,6 +1629,8 @@ export function HomeNoir({ source, keep, hide, room = null }: {
     scan()
     applyCut()
   }, LATE_PRIORITY)
+
+  useScreenBackdrop(kit.backdrop)
 
   return null
 }
