@@ -1,14 +1,45 @@
 import { mdiHomeAssistant } from '@mdi/js'
 import { ArrowRight, Check, LoaderCircle } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
+import { isDark } from '../theme'
 import { MdiIcon } from './controls/MdiIcon'
 import { useHass } from './hass/connection'
+import { ThemeSwitch } from './sketch/SettingsMenu'
 
 /**
- * The full-screen brand screens, styled after pascal.app: black, a faint grid that stretches and
- * brightens under the pointer, Pascal's wordmark beside Home Assistant's (in white). The loader
- * and the sign-in share them, so one hands over to the other without a jump.
+ * The full-screen brand screens, styled after pascal.app: a faint grid that stretches and
+ * brightens under the pointer, Pascal's wordmark beside Home Assistant's. Black with white in dark
+ * mode, paper with ink in light mode, switched from the sun and moon in the corner. The loader and
+ * the sign-in share them, so one hands over to the other without a jump.
+ *
+ * Their colours are CSS variables set on the frame (`SPLASH_COLOURS`): `--ink` for the logos, text
+ * and lines, `--paper` behind them, `--accent` the caption's green, each an `r g b` triple.
  */
+
+/** Light or dark, as the page is now, following every change (the switch, or the system's). */
+function useDarkMode(): boolean {
+  const [dark, setDark] = useState(isDark)
+  useEffect(() => {
+    const sync = () => setDark(isDark())
+    addEventListener('pascal-theme', sync)
+    const system = matchMedia('(prefers-color-scheme: dark)')
+    system.addEventListener('change', sync)
+    return () => {
+      removeEventListener('pascal-theme', sync)
+      system.removeEventListener('change', sync)
+    }
+  }, [])
+  return dark
+}
+
+/**
+ * The screens' colours. The light caption's green is deeper than the dark one's: the same green on
+ * paper would hardly read.
+ */
+const SPLASH_COLOURS = {
+  dark: { ink: '255 255 255', paper: '0 0 0', accent: '61 220 151', glow: 'rgba(255,255,255,0.08)' },
+  light: { ink: '24 24 27', paper: '242 241 236', accent: '18 150 96', glow: 'rgba(255,255,255,0.7)' },
+}
 
 /** Pascal's wordmark (its three bars and "Pascal"), from pascal.app. */
 export function PascalLogo({ height = 28, className }: { height?: number; className?: string }) {
@@ -27,12 +58,12 @@ export function PascalLogo({ height = 28, className }: { height?: number; classN
   )
 }
 
-/** Pascal × Home Assistant, both in white. */
+/** Pascal × Home Assistant, both in the screen's ink. */
 function Lockup() {
   return (
-    <div className="flex items-center gap-4 text-white sm:gap-6">
+    <div className="flex items-center gap-4 text-[rgb(var(--ink))] sm:gap-6">
       <PascalLogo className="h-7 w-auto sm:h-10" height={40} />
-      <span aria-hidden="true" className="font-light text-xl text-white/35 sm:text-2xl">×</span>
+      <span aria-hidden="true" className="font-light text-[rgb(var(--ink)/0.35)] text-xl sm:text-2xl">×</span>
       <span className="flex items-center gap-2">
         <MdiIcon className="size-9 sm:size-12" path={mdiHomeAssistant} size={48} />
         <span className="font-medium text-[1.6rem] leading-none tracking-tight sm:text-[2.3rem]">Home Assistant</span>
@@ -44,8 +75,8 @@ function Lockup() {
 /** The small capitals over the content, as pascal.app's "Preparing the physical world for AI". */
 function Eyebrow({ children, green = false }: { children: ReactNode; green?: boolean }) {
   return (
-    <span className={`flex items-center gap-2 font-mono text-[11px] ${green ? 'text-[#3ddc97]' : 'text-white/55'} uppercase tracking-[0.22em]`}>
-      <i className={`splash-dot size-1.5 rounded-full ${green ? 'bg-[#3ddc97] shadow-[0_0_6px_#3ddc97]' : 'bg-white/80'}`} />
+    <span className={`flex items-center gap-2 font-mono text-[11px] ${green ? 'text-[rgb(var(--accent))]' : 'text-[rgb(var(--ink)/0.55)]'} uppercase tracking-[0.22em]`}>
+      <i className={`splash-dot size-1.5 rounded-full ${green ? 'bg-[rgb(var(--accent))] shadow-[0_0_6px_rgb(var(--accent))]' : 'bg-[rgb(var(--ink)/0.8)]'}`} />
       {children}
     </span>
   )
@@ -55,9 +86,11 @@ function Eyebrow({ children, green = false }: { children: ReactNode; green?: boo
  * The grid: faint lines that, around the pointer, push out from it (a lens) and brighten. Drawn
  * on a canvas, only while something moves.
  */
-function GridBackdrop() {
+function GridBackdrop({ ink }: { ink: string }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
+    // the lines' colour, as canvas reads it: the screen's ink
+    const rgb = ink.split(' ').join(',')
     const canvas = ref.current
     const ctx = canvas?.getContext('2d')
     if (!canvas || !ctx) return
@@ -118,14 +151,14 @@ function GridBackdrop() {
       for (let x = ox; x <= w; x += SPACING) line(path, false, x, h)
       for (let y = oy; y <= h; y += SPACING) line(path, true, y, w)
       ctx.lineWidth = 1
-      ctx.strokeStyle = `rgba(255,255,255,${BASE})`
+      ctx.strokeStyle = `rgba(${rgb},${BASE})`
       ctx.stroke(path)
       if (cur.a > 0.001) {
         // the same lines again, lit by a glow centred on the pointer
         const glow = ctx.createRadialGradient(cur.x, cur.y, 0, cur.x, cur.y, RADIUS)
-        glow.addColorStop(0, `rgba(255,255,255,${(LIT - BASE) * cur.a})`)
-        glow.addColorStop(0.55, `rgba(255,255,255,${(LIT - BASE) * 0.35 * cur.a})`)
-        glow.addColorStop(1, 'rgba(255,255,255,0)')
+        glow.addColorStop(0, `rgba(${rgb},${(LIT - BASE) * cur.a})`)
+        glow.addColorStop(0.55, `rgba(${rgb},${(LIT - BASE) * 0.35 * cur.a})`)
+        glow.addColorStop(1, `rgba(${rgb},0)`)
         ctx.strokeStyle = glow
         ctx.stroke(path)
       }
@@ -183,7 +216,7 @@ function GridBackdrop() {
       document.documentElement.removeEventListener('pointerleave', leave)
       window.removeEventListener('blur', leave)
     }
-  }, [])
+  }, [ink])
   return <canvas aria-hidden="true" className="splash-grid pointer-events-none absolute inset-0 size-full" ref={ref} />
 }
 
@@ -232,14 +265,25 @@ export function useSplashFade(show: boolean) {
   return { mounted: phase !== 'gone', leaving: phase === 'leaving' }
 }
 
-/** The screen itself: black, the grid, and the content in the middle. The loaders follow one another without a fade; the sign-in fades in over the 3D. */
+/**
+ * The screen itself: paper, the grid, the content in the middle, and light or dark in the bottom
+ * right corner. The loaders follow one another without a fade; the sign-in fades in over the 3D.
+ */
 function SplashFrame({ children, translucent = false, leaving = false }: { children: ReactNode; translucent?: boolean; leaving?: boolean }) {
+  const colours = SPLASH_COLOURS[useDarkMode() ? 'dark' : 'light']
   return (
-    <div className={`splash-frame fixed inset-0 z-100 flex items-center justify-center overflow-hidden text-white ${translucent ? 'bg-black/92' : 'bg-black'} ${leaving ? 'splash-out pointer-events-none' : translucent ? 'splash' : ''}`}>
-      <GridBackdrop />
+    <div
+      className={`splash-frame fixed inset-0 z-100 flex items-center justify-center overflow-hidden text-[rgb(var(--ink))] transition-colors duration-300 ${translucent ? 'bg-[rgb(var(--paper)/0.92)]' : 'bg-[rgb(var(--paper))]'} ${leaving ? 'splash-out pointer-events-none' : translucent ? 'splash' : ''}`}
+      style={{ '--ink': colours.ink, '--paper': colours.paper, '--accent': colours.accent } as CSSProperties}
+    >
+      <GridBackdrop ink={colours.ink} />
       {/* a soft light from above, as on pascal.app */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_45%_at_50%_0%,rgba(255,255,255,0.08),transparent_70%)]" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(ellipse 60% 45% at 50% 0%, ${colours.glow}, transparent 70%)` }} />
       <div className="relative flex w-full max-w-2xl flex-col items-center gap-9 px-6">{children}</div>
+      {/* light or dark, before going in: the same switch as over the plan */}
+      <div className="absolute right-4 bottom-4 sm:right-6 sm:bottom-6">
+        <ThemeSwitch />
+      </div>
     </div>
   )
 }
@@ -250,10 +294,10 @@ export function HomeLoader({ progress = null, leaving = false }: { progress?: nu
     <SplashFrame leaving={leaving}>
       <Lockup />
       <div className="flex w-56 flex-col items-center gap-3">
-        <div className="relative h-px w-full overflow-hidden bg-white/12">
+        <div className="relative h-px w-full overflow-hidden bg-[rgb(var(--ink)/0.12)]">
           {progress == null
-            ? <span className="splash-bar absolute inset-y-0 w-1/3 bg-white/80" />
-            : <span className="absolute inset-y-0 left-0 bg-white/80 transition-[width] duration-300" style={{ width: `${Math.round(progress * 100)}%` }} />}
+            ? <span className="splash-bar absolute inset-y-0 w-1/3 bg-[rgb(var(--ink)/0.8)]" />
+            : <span className="absolute inset-y-0 left-0 bg-[rgb(var(--ink)/0.8)] transition-[width] duration-300" style={{ width: `${Math.round(progress * 100)}%` }} />}
         </div>
         <Eyebrow>{progress == null ? 'Preparing your home' : `Loading 3D · ${Math.round(progress * 100)}%`}</Eyebrow>
       </div>
@@ -288,11 +332,11 @@ export function HomeSignIn({ leaving = false }: { leaving?: boolean }) {
         }}
       >
         <Eyebrow green>{done ? 'Connected' : status === 'redirecting' ? 'Signing in to Home Assistant' : status === 'connecting' ? 'Connecting' : 'Connect your Home Assistant'}</Eyebrow>
-        <div className="splash-field group flex h-14 w-full items-center gap-2 rounded-full border border-white/15 bg-white/[0.04] pr-1.5 pl-6 transition-colors focus-within:border-white/40 focus-within:bg-white/[0.07] hover:border-white/25">
+        <div className="splash-field group flex h-14 w-full items-center gap-2 rounded-full border border-[rgb(var(--ink)/0.15)] bg-[rgb(var(--ink)/0.04)] pr-1.5 pl-6 transition-colors focus-within:border-[rgb(var(--ink)/0.4)] focus-within:bg-[rgb(var(--ink)/0.07)] hover:border-[rgb(var(--ink)/0.25)]">
           <input
             aria-label="Home Assistant address"
             autoComplete="url"
-            className="h-full min-w-0 flex-1 bg-transparent text-[15px] text-white outline-none placeholder:text-white/35 disabled:opacity-60"
+            className="h-full min-w-0 flex-1 bg-transparent text-[15px] text-[rgb(var(--ink))] outline-none placeholder:text-[rgb(var(--ink)/0.35)] disabled:opacity-60"
             disabled={busy}
             inputMode="url"
             onChange={(ev) => setAddress(ev.target.value)}
@@ -303,7 +347,7 @@ export function HomeSignIn({ leaving = false }: { leaving?: boolean }) {
           />
           <button
             aria-label="Connect"
-            className={`grid size-11 shrink-0 place-items-center rounded-full bg-white text-black transition-[transform,opacity] hover:scale-105 active:scale-95 disabled:pointer-events-none ${done ? '' : 'disabled:opacity-30'}`}
+            className={`grid size-11 shrink-0 place-items-center rounded-full bg-[rgb(var(--ink))] text-[rgb(var(--paper))] transition-[transform,opacity] hover:scale-105 active:scale-95 disabled:pointer-events-none ${done ? '' : 'disabled:opacity-30'}`}
             disabled={busy || !address.trim()}
             type="submit"
           >
@@ -311,7 +355,7 @@ export function HomeSignIn({ leaving = false }: { leaving?: boolean }) {
           </button>
         </div>
         <p aria-live="polite" className="min-h-4 text-center text-[#ff6b6b] text-xs" role="alert">{error}</p>
-        <span className="max-w-sm text-center text-white/40 text-xs leading-relaxed">
+        <span className="max-w-sm text-center text-[rgb(var(--ink)/0.4)] text-xs leading-relaxed">
           Its address, as you open it in this browser. You sign in on Home Assistant's own page, in a window that opens.
         </span>
       </form>

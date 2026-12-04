@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { and, float, Fn, If, int, length, Loop, mix, mrt, oneMinus, output, positionWorld, pow, screenSize, screenUV, select, smoothstep, uniform, uniformArray, uv, vec2, vec4 } from 'three/tsl'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type NodeMaterial } from 'three/webgpu'
 import { planEdges } from '../../theme'
-import { type DevelopRoom, roomOf } from './roomInk'
+import { type DevelopRoom, insideOutline, roomOf } from './roomInk'
 
 /**
  * The home as the guided tour draws it in the viewer-templates-tour project's `TourNoir`, in
@@ -34,8 +34,46 @@ const NO_RAYCAST = () => {}
 const CUT_HEIGHT = 0.3
 /** The cut's height while no room is picked: above anything a home has. */
 const NO_CUT = 1e6
-/** What the room cut opens: every wall of the storey, and what is set in or along them. */
+/** Walls and what is set in or along them (`onWall`). */
 const CUT_KINDS = new Set(['wall', 'door', 'window', 'garage-door', 'fence', 'fence-gate', 'column'])
+/**
+ * What the room cut opens: the storey's walls, fences and columns themselves, and what is set in
+ * or hung on them, except the picked room's own (`ownedByRoom`): its doors, windows and gates, and
+ * what hangs on its walls, stay whole, standing in the cut walls, so they can still be seen,
+ * clicked and linked, and show their state (a door opening, blinds closing).
+ */
+const CUT_SOLIDS = new Set(['wall', 'fence', 'column'])
+/** Set in a wall: what counts as the room's when it sits in one of the room's own walls. */
+const ROOM_OPENING_KINDS = new Set(['door', 'window', 'garage-door', 'fence-gate'])
+/** How far from a room's outline an opening's middle may be and still be in the room's wall (m). */
+const OPENING_REACH = 0.4
+
+const _keptBox = new THREE.Box3()
+const _keptMiddle = new THREE.Vector3()
+/**
+ * Whether a mesh set in or hung on a wall is the picked room's: an opening (door, window, gate)
+ * whose middle lies on the room's outline, within `OPENING_REACH`; anything else on a wall, whose
+ * middle lies inside the room (so what hangs on the far side of a shared wall is not).
+ */
+function ownedByRoom(mesh: THREE.Mesh, kind: string | null | undefined, outline: readonly [number, number][]): boolean {
+  const geometry = mesh.geometry
+  if (!geometry.boundingBox) geometry.computeBoundingBox()
+  if (!geometry.boundingBox) return false
+  mesh.updateWorldMatrix(true, false)
+  _keptBox.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld).getCenter(_keptMiddle)
+  const { x, z } = _keptMiddle
+  if (kind && ROOM_OPENING_KINDS.has(kind)) {
+    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+      const [ax, az] = outline[j]!
+      const [bx, bz] = outline[i]!
+      const dx = bx - ax, dz = bz - az
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / Math.max(dx * dx + dz * dz, 1e-9)))
+      if (Math.hypot(x - (ax + dx * t), z - (az + dz * t)) <= OPENING_REACH) return true
+    }
+    return false
+  }
+  return insideOutline(outline, x, z)
+}
 
 /** How many frames after a cut opens or closes everything is restyled every frame. */
 const CUT_BURST_FRAMES = 45
@@ -1235,7 +1273,7 @@ export function HomeNoir({ source, keep, hide, room = null }: {
    * open tops in the section tone. `cutting` is the storey cut, `cut` each cut mesh with its own
    * material, `lid` the lid and the wall shapes it was sliced from.
    */
-  const cutting = useRef<{ levelId: string | null } | null>(null)
+  const cutting = useRef<{ levelId: string | null; outline: [number, number][] } | null>(null)
   const cut = useRef(new Map<THREE.Mesh, THREE.Material | THREE.Material[]>())
   const lid = useRef<{ mesh: THREE.Mesh | null; signature: string }>({ mesh: null, signature: '' })
 
@@ -1252,8 +1290,10 @@ export function HomeNoir({ source, keep, hide, room = null }: {
     const storey = cutting.current
     const { meshes } = stash.current
     for (const [mesh, saved] of meshes) {
-      const wanted = storey != null && mesh.parent != null && (saved.onWall || (saved.kind != null && CUT_KINDS.has(saved.kind)))
+      const wanted = storey != null && mesh.parent != null
         && (storey.levelId == null || saved.levelId === storey.levelId)
+        && ((saved.kind != null && CUT_SOLIDS.has(saved.kind))
+          || ((saved.onWall || (saved.kind != null && CUT_KINDS.has(saved.kind))) && !ownedByRoom(mesh, saved.kind, storey.outline)))
       const known = cut.current.has(mesh)
       if (!wanted) {
         if (known) uncut(mesh)
@@ -1525,7 +1565,7 @@ export function HomeNoir({ source, keep, hide, room = null }: {
     const outline = outlineMesh(picked, floorY, kit)
     scene.add(outline)
     // Every wall of the room's storey cut open, as minimal opens a room, but all round.
-    cutting.current = { levelId: picked.levelId }
+    cutting.current = { levelId: picked.levelId, outline: picked.outline }
     kit.cutY.value = floorY + CUT_HEIGHT
     applyCut()
     // the rest of the plan fades: uniforms only, no shader is built
