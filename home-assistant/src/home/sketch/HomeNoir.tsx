@@ -186,8 +186,6 @@ function cutMaterials(material: THREE.Material | THREE.Material[], cutY: CutUnif
  * picking a room only sets uniforms, so no shader is ever built for it. With no room picked the
  * fade is one uniform branch per pixel; with one, a point-in-outline test over the room's corners.
  */
-/** How far past its outline a room keeps what is there (m): its walls straddle the outline. */
-const ROOM_FADE_MARGIN = 0.3
 /** The most outline corners the shader takes (a longer outline is thinned to this). */
 const ROOM_FADE_POINTS = 96
 /** How long the fade takes to come in or go (s). */
@@ -215,8 +213,7 @@ function createFade(backdrop: Parameters<typeof mix>[1], fade: number) {
       const p = positionWorld
       const inside = float(0).toVar()
       If(p.y.greaterThan(yMin).and(p.y.lessThan(yMax)), () => {
-        // even-odd rule over the outline's edges, (x, z) world, and the nearest edge's distance
-        const near = float(1e6).toVar()
+        // even-odd rule over the outline's edges, (x, z) world
         const j = int(count.sub(1)).toVar()
         Loop({ start: int(0), end: count, type: 'int', condition: '<' }, ({ i }) => {
           const a = corner(i)
@@ -227,15 +224,7 @@ function createFade(backdrop: Parameters<typeof mix>[1], fade: number) {
           If(aAbove.notEqual(bAbove).and(p.x.lessThan(crossX)), () => {
             inside.assign(oneMinus(inside))
           })
-          const ab = b.sub(a)
-          const ap = vec2(p.x, p.z).sub(a)
-          const t = ap.dot(ab).div(ab.dot(ab).max(1e-6)).clamp(0, 1)
-          near.assign(near.min(ap.sub(ab.mul(t)).length()))
           j.assign(i)
-        })
-        // the room's own walls, which straddle its outline, stay whole
-        If(near.lessThan(ROOM_FADE_MARGIN), () => {
-          inside.assign(1)
         })
       })
       faded.assign(amount.mul(oneMinus(inside)).mul(strength))
@@ -274,8 +263,7 @@ function createFade(backdrop: Parameters<typeof mix>[1], fade: number) {
     }
     count.value = n
     yMin.value = floorY - FLOOR_SLACK
-    // past the ceiling by a slab: the tops of the room's walls are the room's
-    yMax.value = floorY + picked.height + FLOOR_SLACK
+    yMax.value = floorY + picked.height
   }
 
   return { amount, strength, patch, has, unpatchAll, room }
