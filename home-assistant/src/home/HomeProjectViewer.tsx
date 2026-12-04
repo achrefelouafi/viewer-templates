@@ -1,6 +1,6 @@
 import { type AnyNodeId, initSpatialGridSync, operateItem, sceneRegistry, toggleDoorOpenState, toggleWindowOpenState, useInteractive, useScene } from '@pascal-app/core'
 import { InteractiveSystem, SceneEnvironment, useViewer, Viewer } from '@pascal-app/viewer'
-import { frameViewerNode, SceneLoader, selectViewerLevel, useViewerFloorDisplay, type ViewerSource } from '@pascal-app/viewer/ui'
+import { frameViewerNode, selectViewerLevel, useViewerFloorDisplay, type ViewerSource } from '@pascal-app/viewer/ui'
 import { useThree } from '@react-three/fiber'
 import { Tag, X } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -10,6 +10,7 @@ import { pluginInstallStateOf, publishedSceneSetup } from '../runtime/plugins'
 import { CameraRig, type CameraView } from './CameraRig'
 import type { Area, FieldKind } from './entities'
 import { livePosition } from './effects/common'
+import { HomeLoader } from './HomeAssistantLogo'
 import { type HomeLayer, HomeOverlay, HomeScene, useHomeLayer } from './HomeLayer'
 import { KeyShadowOnChange, LampLights } from './lighting'
 import { ExplorePanel, useSceneLevels } from './explore/ExplorePanel'
@@ -76,7 +77,7 @@ export function HomeProjectViewer({ scene, runtimeRevision }: { scene: SceneResp
   return (
     <main className="relative h-full overflow-hidden" data-state={sceneReady ? 'ready' : 'loading'}>
       {mounted && <HomeStage ownerName={project.owner?.displayName ?? null} projectId={project.id} title={project.name || 'Home'} sceneReady={sceneReady} onSceneReady={setSceneReady} sceneKey={`${project.id}:${runtimeRevision}`} />}
-      {!sceneReady && <SceneLoader className="bg-background" fullScreen />}
+      {!sceneReady && <HomeLoader />}
     </main>
   )
 }

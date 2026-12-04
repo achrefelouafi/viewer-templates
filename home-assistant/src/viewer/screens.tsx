@@ -1,5 +1,6 @@
-import { Button, buttonVariants, SceneLoader } from '@pascal-app/viewer/ui'
+import { Button, buttonVariants } from '@pascal-app/viewer/ui'
 import { type ReactNode, useEffect, useState } from 'react'
+import { HomeLoader } from '../home/HomeAssistantLogo'
 import { canSignIn, signIn, SignInUnavailable, type PascalError, type SceneResponse } from '../pascal'
 
 export function Status({ state, title, children }: {
@@ -29,10 +30,10 @@ export function RetryButton({ onRetry }: { onRetry: () => void }) {
   return <Actions><Button className="rounded-full" onClick={onRetry} type="button">Try again</Button></Actions>
 }
 
-/** The hosted viewer's full-screen loader while the project is read and prepared. */
+/** The full-screen loader while the project is read and prepared: the Home Assistant logo. */
 export function LoadingScreen({ opening = false, progress }: { opening?: boolean; progress?: number | null }) {
   return <main className="h-full" data-state={opening ? 'opening' : 'loading'}>
-    <SceneLoader className="bg-background" fullScreen />
+    <HomeLoader />
     <p className="sr-only" role="status">{opening ? 'Opening from Pascal…'
       : progress == null ? 'Loading project…' : `Downloading 3D file: ${Math.round(progress * 100)}%`}</p>
   </main>

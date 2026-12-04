@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { type Area, domainOf, type FieldKind, type HomeDevice } from './entities'
 import { useHass } from './hass/connection'
 import { HomeEffects, type PinRefs } from './HomeEffects'
+import { HomeAssistantLogo } from './HomeAssistantLogo'
 import { HomePanel } from './HomePanel'
 import { anchorOf, type EntityInfo, entityInfos, type Link, linkHome, type LinkReport, wantsOf } from './link/match'
 import { formatReport } from './link/report'
@@ -26,6 +27,14 @@ const QUIET_KINDS: ReadonlySet<string> = new Set(['thermostat', 'keypad', 'plug'
 /** What the plan leaves out, as the lab has none: the ceilings over every room (the fans and lights
     hung from them still draw), and the editor's start marker. */
 const HIDDEN_KINDS: ReadonlySet<string> = new Set(['ceiling', 'ceiling-grid', 'spawn'])
+/** On a floor without rooms (the roof) the ceilings draw, as Pascal's dollhouse keeps them there. */
+const HIDDEN_ON_ROOF: ReadonlySet<string> = new Set(['spawn'])
+
+/** Whether a level has rooms (zones): picking one opens it from above, without its ceilings. */
+function levelHasRooms(nodes: ViewerSource['nodes'], levelId: string): boolean {
+  return Object.values(nodes as Record<string, { type?: string; parentId?: string | null } | undefined>)
+    .some((node) => node?.type === 'zone' && node.parentId === levelId)
+}
 
 /**
  * Answers the visitor gave, kept in this browser per project and Home Assistant, in the viewer's one
@@ -236,9 +245,11 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   /** The room picked in the explore panel: outlined on its floor. */
   room?: string | null
 }) {
+  const levelId = useViewer((s) => s.selection.levelId)
+  const onRoof = levelId != null && !levelHasRooms(home.source.nodes, levelId)
   return (
     <>
-      <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
+      <HomeNoir hide={onRoof ? HIDDEN_ON_ROOF : HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
       {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={home.entities} layer={layer} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
     </>
   )
@@ -269,7 +280,7 @@ export function HomeOverlay({ home, title, owner = null, pins, selected, layer, 
       {/* the project and its author on the left: in the devices panel once connected, on their own before */}
       {!home.connected && (
         <div data-label-avoid className="pointer-events-auto absolute top-4 left-4 z-30 grid max-w-[min(20rem,calc(100vw-2rem))] gap-1 rounded-2xl border border-border/60 bg-background/90 px-4 py-3 shadow-lg backdrop-blur">
-          <b className="font-semibold leading-snug">{title}</b>
+          <b className="flex items-center gap-2 font-semibold leading-snug"><HomeAssistantLogo /><span className="min-w-0">{title}</span></b>
           {owner && <span className="truncate font-mono text-[10px] text-muted-foreground">By {owner}</span>}
         </div>
       )}

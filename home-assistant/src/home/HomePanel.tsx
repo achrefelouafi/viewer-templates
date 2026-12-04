@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { passWheel } from './passWheel'
+import { HomeAssistantLogo } from './HomeAssistantLogo'
 import {
   openness,
   TOGGLE_DOMAINS,
@@ -786,7 +787,7 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
       {/* ends above the Home Assistant pill at the bottom left (bottom-4, about 3rem tall) */}
       <aside aria-label="Devices" data-label-avoid className="pointer-events-auto absolute top-4 left-4 flex max-h-[calc(100%-6rem)] w-72 flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 shadow-lg backdrop-blur">
         <header className="grid gap-1 border-border/60 border-b px-4 py-3">
-          <b className="font-semibold leading-snug">{title}</b>
+          <b className="flex items-center gap-2 font-semibold leading-snug"><HomeAssistantLogo /><span className="min-w-0">{title}</span></b>
           {owner && <span className="truncate font-mono text-[10px] text-muted-foreground">By {owner}</span>}
           <span className="mt-0.5 flex items-center gap-1.5 text-muted-foreground text-xs"><i className="size-1.5 rounded-full bg-emerald-400" />{active.length} of {switchable.length} on</span>
         </header>

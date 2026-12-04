@@ -509,3 +509,13 @@ html.dark[data-ui-style="glass"] :is(.ui-glass, .tour-glass) {
   color: var(--foreground);
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
 }
+
+/* The Home Assistant loader (`HomeLoader`): the logo breathes, a ring goes out from it. */
+@keyframes ha-loader-breathe { 0%, 100% { transform: scale(1); opacity: 0.85; } 50% { transform: scale(1.06); opacity: 1; } }
+@keyframes ha-loader-ring { 0% { transform: scale(0.7); opacity: 0.55; } 100% { transform: scale(1.6); opacity: 0; } }
+.ha-loader-logo { animation: ha-loader-breathe 1.6s ease-in-out infinite; }
+.ha-loader-ring { border-width: 2px; border-style: solid; animation: ha-loader-ring 1.6s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .ha-loader-logo, .ha-loader-ring { animation: none; }
+  .ha-loader-ring { opacity: 0; }
+}
