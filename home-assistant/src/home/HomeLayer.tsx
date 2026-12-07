@@ -25,17 +25,9 @@ const FLOOR_Y = 0.05
     (a wall thermostat blows no air). */
 const QUIET_KINDS: ReadonlySet<string> = new Set(['thermostat', 'keypad', 'plug', 'sensor', 'other'])
 
-/** What the plan leaves out, as the lab has none: the ceilings over every room (the fans and lights
-    hung from them still draw), and the editor's start marker. */
-const HIDDEN_KINDS: ReadonlySet<string> = new Set(['ceiling', 'ceiling-grid', 'spawn'])
-/** On a floor without rooms (the roof) the ceilings draw, as Pascal's dollhouse keeps them there. */
-const HIDDEN_ON_ROOF: ReadonlySet<string> = new Set(['spawn'])
-
-/** Whether a level has rooms (zones): picking one opens it from above, without its ceilings. */
-function levelHasRooms(nodes: ViewerSource['nodes'], levelId: string): boolean {
-  return Object.values(nodes as Record<string, { type?: string; parentId?: string | null } | undefined>)
-    .some((node) => node?.type === 'zone' && node.parentId === levelId)
-}
+/** What the plan leaves out: the editor's start marker. Ceilings draw on every floor, so a room
+    seen from inside has its ceiling, as in Pascal's own viewer. */
+const HIDDEN_KINDS: ReadonlySet<string> = new Set(['spawn'])
 
 /**
  * Answers the visitor gave, kept in this browser per project and Home Assistant, in the viewer's one
@@ -246,11 +238,9 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   /** The room picked in the explore panel: outlined on its floor. */
   room?: string | null
 }) {
-  const levelId = useViewer((s) => s.selection.levelId)
-  const onRoof = levelId != null && !levelHasRooms(home.source.nodes, levelId)
   return (
     <>
-      <HomeNoir hide={onRoof ? HIDDEN_ON_ROOF : HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
+      <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
       {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={home.entities} layer={layer} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
     </>
   )
