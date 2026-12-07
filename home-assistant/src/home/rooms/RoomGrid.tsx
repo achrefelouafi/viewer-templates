@@ -516,7 +516,7 @@ export function RoomGrid({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Rooms"
+        aria-label="Easy access"
         className="rooms-window-in ui-glass corner-smooth relative flex h-full w-full max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 text-foreground backdrop-blur-xl sm:max-h-[min(860px,calc(100%-1rem))] sm:rounded-3xl"
       >
         <header className="flex-none border-foreground/10 border-b px-4 py-3.5 sm:px-6">
@@ -525,7 +525,7 @@ export function RoomGrid({
               <div className="grid min-w-0 gap-0.5">
                 <span className="ui-eyebrow ui-eyebrow-rule">Home Assistant</span>
                 <div className="flex min-w-0 items-baseline gap-2.5">
-                  <h1 className="font-semibold text-lg leading-tight tracking-tight">Rooms</h1>
+                  <h1 className="font-semibold text-lg leading-tight tracking-tight">Easy access</h1>
                   <span className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground tabular-nums">
                     {totals.on > 0 && <i aria-hidden="true" className="size-1.5 rounded-full bg-emerald-400" />}
                     {totals.toggleable > 0
@@ -561,7 +561,7 @@ export function RoomGrid({
 
               <button
                 type="button"
-                aria-label="Close rooms"
+                aria-label="Close easy access"
                 onClick={onClose}
                 className="grid size-9 shrink-0 place-items-center rounded-full border border-foreground/10 bg-foreground/[0.05] text-foreground transition-colors hover:bg-foreground/[0.12] focus-visible:outline-2 focus-visible:outline-ring"
               >

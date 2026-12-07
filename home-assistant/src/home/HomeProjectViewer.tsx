@@ -281,12 +281,13 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
           <button
             aria-expanded={roomsOpen}
             aria-haspopup="dialog"
-            className={TOOL}
+            className={EASY_ACCESS}
             onClick={() => setRoomsOpen(true)}
+            title="Control every device, room by room"
             type="button"
           >
-            <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" />
-            Rooms
+            <LayoutGrid aria-hidden="true" className="h-4 w-4" />
+            Easy access
           </button>
         )}
         <button aria-pressed={!labels} className={TOOL} onClick={toggleLabels} type="button">
@@ -317,6 +318,9 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
     </>
   )
 }
+
+/** The toolbar's one filled button, so the way into every device by room is the first thing found. */
+const EASY_ACCESS = 'corner-smooth pointer-events-auto flex h-10 items-center gap-2 rounded-full bg-foreground px-4 font-semibold text-background text-xs shadow-elevation-4 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2'
 
 /** A button of the bottom-right toolbar, in the theme switch's look. */
 const TOOL = 'corner-smooth pointer-events-auto flex h-10 items-center gap-2 rounded-full border border-border/60 bg-background/95 px-4 font-medium text-foreground text-xs shadow-elevation-4 backdrop-blur-xl transition-colors hover:bg-background focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2'
