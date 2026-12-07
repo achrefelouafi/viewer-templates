@@ -6,6 +6,7 @@ import { useRoomHover } from './roomHover'
 
 /**
  * Interactive SVG mini floor plan drawn from the current level's real zone polygons.
+ * The picked room is drawn hatched.
  * Synced with the room list and the rooms' labels in 3D through `useRoomHover`: a room is lit only while hovered,
  * and a click frames it without selecting it,
  * and animates its room outlines drawing in when switching floors.
@@ -13,19 +14,21 @@ import { useRoomHover } from './roomHover'
 export function MiniPlan({
   levelId,
   source,
+  selectedRoomId = null,
   onSelectRoom,
   onHoverRoom,
   onLeaveRoom,
 }: {
   levelId: string | null
   source: ViewerSource
+  selectedRoomId?: string | null
   onSelectRoom: (zoneId: string) => void
   onHoverRoom: (zoneId: string) => void
   onLeaveRoom: (zoneId: string) => void
 }) {
   const i18n = usePascalI18n()
   const hoveredId = useRoomHover((s) => s.id)
-  const glowId = useId().replaceAll(':', '')
+  const hatchId = `plan-hatch-${useId().replaceAll(':', '')}`
 
   const plan = useMemo(
     () => (levelId ? buildLevelPlan(levelId, source.nodes, i18n, 240) : { width: 240, height: 180, rooms: [] }),
@@ -73,18 +76,16 @@ export function MiniPlan({
         viewBox={`0 0 ${plan.width} ${plan.height}`}
       >
         <defs>
-          <filter height="140%" id={`glow-${glowId}`} width="140%" x="-20%" y="-20%">
-            <feGaussianBlur result="blur" stdDeviation="2.5" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
+          {/* Architectural 45° hatch for the picked room, in the plan's ink colour. */}
+          <pattern height="4" id={hatchId} patternTransform="rotate(45)" patternUnits="userSpaceOnUse" width="4">
+            <line stroke="currentColor" strokeOpacity="0.55" strokeWidth="0.6" x1="0" x2="0" y1="0" y2="4" />
+          </pattern>
         </defs>
 
         {plan.rooms.map((room, index) => {
           const isHovered = room.id === hoveredId
-          const emphasised = isHovered
+          const isSelected = room.id === selectedRoomId
+          const emphasised = isHovered || isSelected
           return (
             <g
               aria-label={`Show ${room.label}`}
@@ -104,23 +105,15 @@ export function MiniPlan({
               role="button"
               tabIndex={0}
             >
-              {/* Soft colour fill: subtle at rest, luminous while hovered. */}
-              <path
-                className="transition-[fill-opacity] duration-200"
-                d={room.path}
-                fill={room.color}
-                fillOpacity={isHovered ? 0.34 : 0.14}
-                fillRule="evenodd"
-                filter={emphasised ? `url(#glow-${glowId})` : undefined}
-              />
+              {/* Invisible hit area so the whole room stays hoverable and clickable; outline only, no colour fill. */}
+              <path d={room.path} fill={isSelected ? `url(#${hatchId})` : 'transparent'} fillRule="evenodd" />
               {/* Precision architectural 1px ink outline, animated drawing in per level. */}
               <path
                 className="ui-plan-draw"
                 d={room.path}
                 fill="none"
                 fillRule="evenodd"
-                stroke={emphasised ? room.color : 'currentColor'}
-                strokeDasharray={room.perimeter}
+                stroke="currentColor"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 strokeOpacity={emphasised ? 0.95 : 0.48}

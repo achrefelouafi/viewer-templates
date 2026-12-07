@@ -194,12 +194,13 @@ export function ExplorePanel({
           onHoverRoom={hoverRoom}
           onLeaveRoom={clearHover}
           onSelectRoom={selectRoom}
+          selectedRoomId={selectedRoomId}
           source={source}
         />
         {/* rooms are buttons: say so, rather than leaving it to a hover */}
         <p className="mt-1.5 flex items-center gap-1.5 text-muted-foreground text-xs">
           <MousePointerClick aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-          Click a room to see and link its devices
+          Click a room to link or unlink its devices
         </p>
       </div>
     ) : null
@@ -258,14 +259,6 @@ export function ExplorePanel({
                       }}
                       type="button"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="h-2 w-2 shrink-0 rounded-full transition-transform duration-150"
-                        style={{
-                          backgroundColor: row.color,
-                          transform: active || syncedHover ? 'scale(1.25)' : undefined,
-                        }}
-                      />
                       <span className="min-w-0 flex-1 truncate">{row.label}</span>
                       <AreaLabel areaM2={row.areaM2} locale={locale} unit={unit} />
                     </button>
