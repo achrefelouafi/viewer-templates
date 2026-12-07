@@ -222,7 +222,7 @@ export function useHomeLayer({ projectId, source, ready }: { projectId: string; 
   }, [report, links, infos])
 
   return {
-    status, connected: status === 'connected', entities, devices, areas, kept, links, questions, infos, things: plan.things, rooms: plan.rooms, source,
+    status, connected: status === 'connected', entities, devices, areas, areaPairings: report.areas, kept, links, questions, infos, things: plan.things, rooms: plan.rooms, source,
     /** Links an entity to a thing by hand, or to nothing. */
     pick: linkAnswers.answer,
     /** Takes back a hand-made link: the matching decides again. */

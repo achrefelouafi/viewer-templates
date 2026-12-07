@@ -2,7 +2,7 @@ import { type AnyNodeId, initSpatialGridSync, operateItem, sceneRegistry, toggle
 import { InteractiveSystem, SceneEnvironment, useViewer, Viewer } from '@pascal-app/viewer'
 import { frameViewerNode, selectViewerLevel, useViewerFloorDisplay, type ViewerSource } from '@pascal-app/viewer/ui'
 import { useThree } from '@react-three/fiber'
-import { Tag, X } from 'lucide-react'
+import { LayoutGrid, Tag, X } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { SceneResponse } from '../pascal'
@@ -12,6 +12,8 @@ import type { Area, FieldKind } from './entities'
 import { livePosition } from './effects/common'
 import { HomeLoader, useSplashFade } from './Splash'
 import { type HomeLayer, HomeOverlay, HomeScene, useHomeLayer } from './HomeLayer'
+import { useHass } from './hass/connection'
+import { RoomGrid } from './rooms/RoomGrid'
 import { KeyShadowOnChange, LampLights } from './lighting'
 import { ExplorePanel, useSceneLevels } from './explore/ExplorePanel'
 import { RoomLabels } from './explore/RoomLabels'
@@ -96,6 +98,12 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
   const nodes = useScene((s) => s.nodes)
   const source = useMemo<ViewerSource>(() => ({ nodes, objectFor: (id) => sceneRegistry.nodes.get(id) }), [nodes])
   const home = useHomeLayer({ projectId, source, ready: sceneReady })
+  const areaOf = useHass((s) => s.areaOf)
+  const call = useHass((s) => s.call)
+  const [roomsOpen, setRoomsOpen] = useState(false)
+  useEffect(() => {
+    if (!home.connected) setRoomsOpen(false)
+  }, [home.connected])
   // the interface's sounds: the visitor's own clicks in this browser, never Home Assistant's changes
   useUiSounds()
   const pins = useRef<Record<string, HTMLElement | null>>({})
@@ -125,6 +133,7 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
   useEffect(() => {
     // E opens or folds it, as in the tour viewer
     const onKey = (e: KeyboardEvent) => {
+      if (roomsOpen) return
       if (e.key.toLowerCase() !== 'e' || e.metaKey || e.ctrlKey || e.altKey) return
       const t = e.target as HTMLElement | null
       if (t?.closest('input, textarea, select, [contenteditable="true"]')) return
@@ -133,7 +142,7 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [compact])
+  }, [compact, roomsOpen])
   // the device controls and the link cards open beside the panel, never under it
   const cardPlace = {
     '--card-top': compact ? '4.25rem' : exploreOpen ? '1rem' : '4.75rem',
@@ -148,6 +157,24 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
     setItemId(null)
     setSelected(null)
   }, [])
+  // switch floor and frame the room, as ExplorePanel does, so rooms on other floors stay picked
+  const showRoom = useCallback((id: string) => {
+    setRoomsOpen(false)
+    const zone = nodes[id as keyof typeof nodes] as { type?: string; parentId?: string | null } | undefined
+    if (zone?.type === 'zone' && zone.parentId) {
+      const viewer = useViewer.getState()
+      if (viewer.selection.levelId !== zone.parentId) {
+        viewer.setSelection({
+          ...viewer.selection,
+          levelId: zone.parentId as typeof viewer.selection.levelId,
+          zoneId: null,
+          selectedIds: [],
+        })
+      }
+    }
+    frameViewerNode(id, source)
+    pickRoom(id)
+  }, [nodes, source, pickRoom])
   // the rooms' labels in 3D, on or off; the choice is kept with the visitor's links (`storage.ts`)
   const [labels, setLabels] = useState(() => readStore().preferences.roomLabels)
   const toggleLabels = useCallback(() => {
@@ -250,6 +277,18 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
             <span className="max-w-40 truncate">Deselect {roomName}</span>
           </button>
         )}
+        {home.connected && (
+          <button
+            aria-expanded={roomsOpen}
+            aria-haspopup="dialog"
+            className={TOOL}
+            onClick={() => setRoomsOpen(true)}
+            type="button"
+          >
+            <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" />
+            Rooms
+          </button>
+        )}
         <button aria-pressed={!labels} className={TOOL} onClick={toggleLabels} type="button">
           <Tag aria-hidden="true" className="h-3.5 w-3.5" />
           {labels ? 'Hide labels' : 'Show labels'}
@@ -258,6 +297,23 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
         <HelpGuide />
         <SettingsMenu />
       </div>
+
+      {home.connected && roomsOpen && (
+        <RoomGrid
+          areaOf={areaOf}
+          areaPairings={home.areaPairings}
+          areas={home.areas}
+          call={call}
+          entities={home.entities}
+          layer={layer}
+          onClose={() => setRoomsOpen(false)}
+          onLayer={(next) => {
+            setLayer(next)
+            if (next) setRoomsOpen(false)
+          }}
+          onShowRoom={showRoom}
+        />
+      )}
     </>
   )
 }

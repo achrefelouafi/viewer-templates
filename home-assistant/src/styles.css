@@ -539,3 +539,18 @@ html:has(.splash-frame:not(.splash-out)) [data-label-avoid] { visibility: hidden
   .splash, .splash-bar, .splash-dot, .splash-out > :last-child { animation: none; }
   .splash-out { animation-duration: 0.01s; }
 }
+
+/* Rooms control centre (RoomGrid.tsx): window pop-in, scrim fade and card stagger, off when motion is reduced. */
+@keyframes rooms-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rooms-window-in { from { opacity: 0; transform: translateY(8px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes rooms-card-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes rooms-sheet-in { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+.rooms-scrim-in { animation: rooms-scrim-in 180ms ease-out both; }
+.rooms-window-in { animation: rooms-window-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.rooms-card-in { animation: rooms-card-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.rooms-sheet-in { animation: rooms-sheet-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.rooms-no-scrollbar::-webkit-scrollbar { display: none; }
+.rooms-no-scrollbar { scrollbar-width: none; }
+@media (prefers-reduced-motion: reduce) {
+  .rooms-scrim-in, .rooms-window-in, .rooms-card-in, .rooms-sheet-in { animation: none; }
+}

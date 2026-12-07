@@ -66,14 +66,14 @@ import type { PinRefs } from './HomeEffects'
    Home Assistant's own controls for its domain, and the floor-field picker. Every control is a
    Home Assistant service call, shown at the foot of the card. */
 
-type Call = (domain: string, service: string, data: ServiceCall['data']) => Promise<boolean> | void
+export type Call = (domain: string, service: string, data: ServiceCall['data']) => Promise<boolean> | void
 
 const Svg = ({ children, className = 'size-4' }: { children: ReactNode; className?: string }) => (
   <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     {children}
   </svg>
 )
-function Icon({ e, className }: { e: HassEntity; className?: string }) {
+export function Icon({ e, className }: { e: HassEntity; className?: string }) {
   const dc = e.attributes.device_class
   const I = (d: string) => <Svg className={className}><path d={d} /></Svg>
   switch (domainOf(e.entity_id)) {
@@ -141,7 +141,7 @@ function Icon({ e, className }: { e: HassEntity; className?: string }) {
 }
 const Power = () => <Svg><path d="M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0" /></Svg>
 
-const HIDE_HEADER_SWITCH = new Set([
+export const HIDE_HEADER_SWITCH = new Set([
   'climate',
   'light',
   'fan',
@@ -160,7 +160,7 @@ const HIDE_HEADER_SWITCH = new Set([
   'siren',
 ])
 
-const toggles = (e: HassEntity) => {
+export const toggles = (e: HassEntity) => {
   const d = domainOf(e.entity_id)
   if (d === 'climate') {
     return (
@@ -172,7 +172,7 @@ const toggles = (e: HassEntity) => {
   return TOGGLE_DOMAINS.includes(d)
 }
 /** Whether the pin and icon show the device's colour: on, open, working, or (sensors) always. */
-function lit(e: HassEntity) {
+export function lit(e: HassEntity) {
   switch (domainOf(e.entity_id)) {
     case 'sensor':
     case 'binary_sensor':
@@ -194,7 +194,7 @@ function lit(e: HassEntity) {
   }
 }
 
-function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: () => void }) {
+export function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: () => void }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={onChange}
       className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${on ? 'bg-foreground' : 'bg-foreground/20'}`}>
@@ -308,7 +308,7 @@ function MediaPlayerWithRemote({ e, entities, call, formatters }: { e: HassEntit
   )
 }
 
-function Controls({ e, entities, call, formatters, history, layer, onLayer, onSelect, areas, isLab }: { e: HassEntity; entities: HassEntities; call: Call; formatters: EntityFormatters; history: number[]; layer: FieldKind | null; onLayer: (k: FieldKind | null) => void; onSelect: (id: string | null) => void; areas: Area[]; isLab: boolean }) {
+export function Controls({ e, entities, call, formatters, history, layer, onLayer, onSelect, areas, isLab }: { e: HassEntity; entities: HassEntities; call: Call; formatters: EntityFormatters; history: number[]; layer: FieldKind | null; onLayer: (k: FieldKind | null) => void; onSelect: (id: string | null) => void; areas: Area[]; isLab: boolean }) {
   const id = e.entity_id
   const a = e.attributes
   const d = domainOf(id)
@@ -616,7 +616,7 @@ function Controls({ e, entities, call, formatters, history, layer, onLayer, onSe
 }
 
 /** Samples every sensor once a second, for the sparklines (a minute of history). */
-function useHistory(entities: HassEntities) {
+export function useHistory(entities: HassEntities) {
   const ref = useRef(entities)
   ref.current = entities
   const [hist, setHist] = useState<Record<string, number[]>>({})
