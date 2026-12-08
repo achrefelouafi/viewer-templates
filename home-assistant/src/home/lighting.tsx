@@ -95,14 +95,14 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
     const s = scratch.current
     camera.getWorldPosition(s.at)
     camera.getWorldDirection(s.dir)
-    const lit = gather()
     timer.current -= delta
     const moved = s.at.distanceTo(last.current.at) > 0.5 || !(s.dir.dot(last.current.dir) > 0.995)
     if (timer.current <= 0 || moved) {
       timer.current = REASSIGN
       last.current.at.copy(s.at)
       last.current.dir.copy(s.dir)
-      held.current = assign(rank(camera, merge(lit)))
+      // the lamps are read only when the slots are handed out again, not on every frame
+      held.current = assign(rank(camera, merge(gather())))
     }
     const dt = Math.min(delta, 0.1)
     held.current.forEach((group, i) => {
