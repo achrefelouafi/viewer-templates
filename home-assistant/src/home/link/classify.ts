@@ -29,7 +29,8 @@ const TABLE: [DeviceKind, RegExp][] = [
   ['heater', /\b(\w*heaters?|radiators?|radiateurs?|chauffages?|convectors?|convecteurs?|wood ?burners?|poeles?|fireplaces?|cheminees?)\b/],
   ['thermostat', /\b(thermostats?|ecobee|tado)\b/],
   ['fan', /\b(fans?|ventilateurs?|ventilos?)\b/],
-  ['tv', /\b(tvs?|televisions?|televiseurs?|teles?|tele)\b/],
+  // a screen of any name ("65 inch OLED display", "wall monitor"): a "smart display" is a speaker, below
+  ['tv', /\b(tvs?|televisions?|televiseurs?|teles?|tele|(?<!smart )displays?|screens?|monitors?|ecrans?|moniteurs?)\b/],
   ['speaker', /\b(speakers?|enceintes?|soundbars?|sound bars?|barres? de son|sonos|homepods?|echo|subwoofers?|hifi|hi fi|stereo|smart displays?|nest hub)\b/],
   ['camera', /\b(cameras?|cctv|webcams?)\b/],
   ['vacuum', /\b(robot vacuums?|vacuums?|aspirateurs?|roombas?)\b/],
@@ -60,12 +61,17 @@ const TABLE: [DeviceKind, RegExp][] = [
 /** Furniture that happens to carry a device word ("light grey sofa", "TV stand", "door mat"). */
 const NOT_A_DEVICE = /\b(stands?|tables?|tv units?|cabinets?|meubles?|consoles?|mats?|tapis|frames?|cadres?|handles?|poignees?|benches?|shelf|shelves|etageres?|grey|gray|gris|weight|poids|sofa|canape|chairs?|chaises?|beds?|lits?|rug)\b/
 
+/** Screens that are no TV: what "screen", "display" or "monitor" names elsewhere ("baby monitor", "screen door"). */
+const NOT_A_SCREEN = /\b(baby monitors?|air (quality )?monitors?|energy monitors?|power monitors?|moniteurs? (de )?bebe|screen doors?|room dividers?|(privacy|folding|fire|shower|bath|mosquito|insect) screens?|paravents?|smart displays?|(tvs?|monitors?|screens?|displays?) (wall |ceiling |desk )?(arms?|mounts?|brackets?|risers?|protectors?|cleaners?))\b/
+/** What joins a device to what comes with it ("TV with stand", "lamp on a table"). */
+const WITH = /\b(?:with|on|plus|and|avec|sur|et)\b/
+
 /** What the catalog's category alone suggests, when its name says nothing. */
 const CATEGORY: [DeviceKind, RegExp][] = [
   ['light', /\b(lighting|lights?|lamps?|luminaires?|eclairage)\b/],
   // Pascal's catalog files an Apple HomeView under "smart display"
   ['speaker', /\b(smart (displays?|speakers?)|speakers?|audio|hifi)\b/],
-  ['tv', /\b(tvs?|televisions?)\b/],
+  ['tv', /\b(tvs?|televisions?|displays?|screens?|monitors?)\b/],
   ['fan', /\b(fans?|ventilation)\b/],
   ['ac', /\b(hvac|climate|climatisation)\b/],
   ['door', /\bdoors?\b/],
@@ -98,11 +104,16 @@ const byTable = (text: string, table: [DeviceKind, RegExp][]) => table.find(([, 
 export function kindFromWords(text: string): DeviceKind | undefined {
   const t = normalize(text)
   if (!t) return undefined
-  const kind = byTable(t, TABLE)
-  // "TV stand", "light grey sofa": furniture, unless the device word comes last ("sofa lamp")
+  let kind = byTable(t, TABLE)
+  // "baby monitor", "screen door": no TV, though maybe another device ("screen door" is a door)
+  if (kind === 'tv' && NOT_A_SCREEN.test(t)) kind = byTable(t, TABLE.filter(([k]) => k !== 'tv'))
+  // "TV stand", "light grey sofa": furniture, unless the device word comes last ("sofa lamp") or
+  // leads, before what comes with it ("TV with stand"; "TV stand" stays furniture)
   if (kind && NOT_A_DEVICE.test(t)) {
     const last = t.split(' ').at(-1) ?? ''
-    if (byTable(last, TABLE) !== kind) return undefined
+    const first = t.split(WITH)[0]!.trim()
+    const leads = first !== t && !NOT_A_DEVICE.test(first) && byTable(first, TABLE) === kind
+    if (byTable(last, TABLE) !== kind && !leads) return undefined
   }
   return kind
 }

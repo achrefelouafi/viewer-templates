@@ -1,10 +1,14 @@
 import { useFrame, useThree } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { ALERT, tripped, type HomeDevice } from '../entities'
 import { additiveSprite, approach } from './common'
 import { beamMaterial, ringsMaterial } from './materials'
 import type { FamilyProps } from './SafetyEffects'
+import { useHass } from '../hass/connection'
+import { useEntityFormatters } from '../hass/names'
+import { drawTvWeather, type TvWeather } from '../weather/drawTvWeather'
+import { useTvWeather, useWeatherForecasts } from '../weather/weather'
 
 /* The media, camera, voice and network families. */
 
@@ -13,24 +17,71 @@ const setColor = (m: { uniforms: Record<string, { value: unknown }> }, v: string
 /* ---------------- TVs and speakers ---------------- */
 
 /** Family "media": a TV's screen shows what is playing (art, title, progress) and casts its colour
-    into the room; sound rings pulse off speakers and TVs with the volume while they play. */
-export function MediaEffect({ entity, device }: FamilyProps) {
+    into the room; sound rings pulse off speakers and TVs with the volume while they play. A TV the
+    visitor put the weather on shows Home Assistant's weather whenever nothing plays (dimmed when off). */
+export function MediaEffect({ entity, device, entities }: FamilyProps) {
   const tv = entity.attributes.device_class === 'tv'
   const { size = [0.1, 0.6, 1] } = device.anchor
-  const [, h, w] = size
+  const [d, h, w] = size
+  // the screen: the panel's face, inside its bezel; a model taller than a 16:9 panel (a TV on its
+  // stand or feet) has it at the top. Drawn just in front of the model's front.
+  const sw = w * 0.96
+  const sh = Math.min(h * 0.92, (sw * 9) / 16)
+  const sy = sh < h * 0.92 ? h / 2 - sh / 2 - w * 0.02 : 0
+  const sx = Math.max(0.02, d / 2 + 0.005)
   const gl = useThree((s) => s.gl)
+  // the viewer draws on demand: a frame is asked for when the weather changes, and twice a minute for the clock
+  const invalidate = useThree((s) => s.invalidate)
   const rings = useMemo(() => ringsMaterial(), [])
   const light = useRef<THREE.PointLight>(null)
   const k = useRef(0)
   const art = useRef(new THREE.Color())
   const screen = useMemo(() => {
     const c = document.createElement('canvas')
-    c.width = 512
-    c.height = Math.round((512 * h) / w)
+    c.width = 1024
+    c.height = Math.max(64, Math.round((1024 * sh) / sw))
     const t = new THREE.CanvasTexture(c)
     t.colorSpace = THREE.SRGBColorSpace
     return { c, t, last: -1 }
-  }, [h, w])
+  }, [sh, sw])
+  useEffect(() => () => screen.t.dispose(), [screen])
+
+  // the weather this TV shows, if the visitor put it on; redrawn when it changes or the minute turns
+  const weather = useTvWeather(entity.entity_id, entities)
+  const forecasts = useWeatherForecasts(weather)
+  const formatters = useEntityFormatters()
+  const place = useHass((s) => s.locationName)
+  const night = entities['sun.sun']?.state === 'below_horizon'
+  const sky = useRef<{ data: Omit<TvWeather, 'dim' | 'now'> | null; dirty: boolean; key: string }>({ data: null, dirty: true, key: '' })
+  useEffect(() => {
+    sky.current.data = weather
+      ? {
+          condition: weather.state,
+          conditionLabel: formatters.formatEntityState(weather),
+          temperature: typeof weather.attributes.temperature === 'number' ? weather.attributes.temperature : null,
+          unit: '°',
+          humidity: typeof weather.attributes.humidity === 'number' ? weather.attributes.humidity : null,
+          night,
+          hourly: forecasts.hourly,
+          daily: forecasts.daily,
+          place,
+        }
+      : null
+    sky.current.dirty = true
+    invalidate()
+  }, [weather, forecasts, formatters, place, night, invalidate])
+  useEffect(() => {
+    if (!weather) return
+    const id = window.setInterval(invalidate, 30_000)
+    return () => window.clearInterval(id)
+  }, [weather, invalidate])
+  // the screen's type is drawn again once the page's fonts have loaded
+  useEffect(() => {
+    void document.fonts?.ready.then(() => {
+      sky.current.dirty = true
+      invalidate()
+    })
+  }, [invalidate])
 
   useFrame((st, dt) => {
     const t = st.clock.elapsedTime
@@ -47,14 +98,28 @@ export function MediaEffect({ entity, device }: FamilyProps) {
     rings.uniforms.uSharp.value = 5
     rings.uniforms.uHalf.value = tv ? 1.3 : Math.PI
     if (!tv) return
-    // the screen redraws ten times a second
-    if (Math.floor(t * 10) !== screen.last) {
+    const forecast = sky.current.data && entity.state !== 'playing' ? sky.current.data : null
+    if (forecast) {
+      // the weather: drawn again only when it changes, the TV turns on or off, or the minute turns
+      const now = new Date()
+      const key = `${entity.state === 'off'}|${Math.floor(now.getTime() / 60000)}|${screen.c.width}x${screen.c.height}`
+      if (sky.current.dirty || key !== sky.current.key) {
+        sky.current.dirty = false
+        sky.current.key = key
+        screen.last = -1
+        drawTvWeather(screen.c, { ...forecast, dim: entity.state === 'off', now })
+        screen.t.needsUpdate = true
+      }
+    } else if (Math.floor(t * 10) !== screen.last) {
+      // what is playing: the screen redraws ten times a second
       screen.last = Math.floor(t * 10)
+      sky.current.key = ''
       drawScreen(screen.c, entity.state, entity.attributes, c1, c2, t)
       screen.t.needsUpdate = true
     }
-    const lit = entity.state === 'off' ? 0 : entity.state === 'playing' ? 1 : 0.35
-    art.current.set(c1).lerp(new THREE.Color(c2), Math.sin(t * 0.7) * 0.5 + 0.5)
+    const lit = forecast ? (entity.state === 'off' ? 0.12 : 0.3) : entity.state === 'off' ? 0 : entity.state === 'playing' ? 1 : 0.35
+    if (forecast) art.current.set('#7fa7e0')
+    else art.current.set(c1).lerp(new THREE.Color(c2), Math.sin(t * 0.7) * 0.5 + 0.5)
     if (light.current) {
       light.current.color.copy(art.current)
       light.current.intensity = (lit * 3.5) / Math.max(1, gl.toneMappingExposure)
@@ -65,8 +130,8 @@ export function MediaEffect({ entity, device }: FamilyProps) {
     <group position={device.anchor.position} rotation-y={device.anchor.rotationY}>
       {tv && (
         <>
-          <mesh position={[0.035, 0, 0]} rotation-y={Math.PI / 2}>
-            <planeGeometry args={[w * 0.96, h * 0.92]} />
+          <mesh position={[sx, sy, 0]} rotation-y={Math.PI / 2}>
+            <planeGeometry args={[sw, sh]} />
             <meshBasicMaterial map={screen.t} toneMapped={false} />
           </mesh>
           <pointLight ref={light} position={[0.8, 0, 0]} intensity={0} distance={5} decay={1.7} />
@@ -107,13 +172,14 @@ function drawScreen(c: HTMLCanvasElement, state: string, a: Record<string, unkno
   const dur = Number(a.media_duration ?? 1)
   const pos = Number(a.media_position ?? 0)
   g.fillStyle = 'rgba(255,255,255,.25)'
-  g.fillRect(W * 0.06, H * 0.93, W * 0.88, 4)
+  g.fillRect(W * 0.06, H * 0.93, W * 0.88, 4 * (W / 512))
   g.fillStyle = '#fff'
-  g.fillRect(W * 0.06, H * 0.93, W * 0.88 * Math.min(1, pos / dur), 4)
+  g.fillRect(W * 0.06, H * 0.93, W * 0.88 * Math.min(1, pos / dur), 4 * (W / 512))
   if (state === 'paused') {
     g.fillStyle = 'rgba(255,255,255,.9)'
-    g.fillRect(W / 2 - 26, H * 0.25, 16, 56)
-    g.fillRect(W / 2 + 10, H * 0.25, 16, 56)
+    const k = W / 512
+    g.fillRect(W / 2 - 26 * k, H * 0.25, 16 * k, 56 * k)
+    g.fillRect(W / 2 + 10 * k, H * 0.25, 16 * k, 56 * k)
   }
 }
 

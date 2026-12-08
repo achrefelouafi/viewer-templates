@@ -37,9 +37,14 @@ export type LinkRecord =
 
 export type AreaRecord = { roomId: string | null; updatedAt: string }
 
+/** A widget the visitor put on a TV (keyed by the TV's media_player entity id, or by a TV item's id when Home Assistant has no TV for it): the weather, from one of Home Assistant's weather entities. */
+export type TvWidgetRecord = { widget: 'weather'; weatherEntityId: string; updatedAt: string; /** What the TV is called, for showing where the weather is. */ tvName?: string }
+
 export type HomeRecord = {
   links: Record<string, LinkRecord>
   areas: Record<string, AreaRecord>
+  /** Absent in documents written before TV widgets. */
+  tvWidgets?: Record<string, TvWidgetRecord>
   updatedAt: string
 }
 

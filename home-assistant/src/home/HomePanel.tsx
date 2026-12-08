@@ -52,6 +52,8 @@ import { MoreInfoLawnMower } from './controls/MoreInfoLawnMower'
 import { MoreInfoLight } from './controls/MoreInfoLight'
 import { MoreInfoLock } from './controls/MoreInfoLock'
 import { MoreInfoMediaPlayer } from './controls/MoreInfoMediaPlayer'
+import { TvWeatherControl } from './weather/TvWeatherControl'
+import { isTv } from './weather/weather'
 import { TvRemotePad, useRemoteFor } from './controls/TvRemotePad'
 import { MoreInfoInputBoolean, MoreInfoSiren, MoreInfoSwitch } from './controls/MoreInfoToggleDomains'
 import { MoreInfoUpdate } from './controls/MoreInfoUpdate'
@@ -304,6 +306,7 @@ function MediaPlayerWithRemote({ e, entities, call, formatters }: { e: HassEntit
     <div className="flex flex-col gap-5">
       <MoreInfoMediaPlayer entity={e} call={call} formatters={formatters} />
       {remote && <TvRemotePad remote={remote} call={call} />}
+      {isTv(e) && <TvWeatherControl tvId={e.entity_id} tvName={nameOf(e)} entities={entities} formatters={formatters} />}
     </div>
   )
 }

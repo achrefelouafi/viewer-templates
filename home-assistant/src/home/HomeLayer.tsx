@@ -2,7 +2,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { Button, Popover, PopoverContent, PopoverTrigger, type ViewerSource } from '@pascal-app/viewer/ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { type Area, domainOf, type FieldKind, type HomeDevice } from './entities'
+import { type Anchor, type Area, domainOf, type FieldKind, type HomeDevice } from './entities'
 import { useHass } from './hass/connection'
 import { HomeEffects, type PinRefs } from './HomeEffects'
 import { HomeAssistantLogo } from './HomeAssistantLogo'
@@ -10,9 +10,14 @@ import { HomePanel } from './HomePanel'
 import { HomeSignIn, useSplashFade } from './Splash'
 import { anchorOf, type EntityInfo, entityInfos, type Link, linkHome, type LinkReport, wantsOf } from './link/match'
 import { formatReport } from './link/report'
-import { type GraphNodes, polygonOf, readThings, type Room, type Thing } from './link/scene'
+import { graphPlacement, type GraphNodes, polygonOf, readThings, type Room, type Thing, turnFacing } from './link/scene'
 import { HomeNoir } from './sketch/HomeNoir'
 import { homeOf, linkOf, pickOf, readStore, ROOM_PICK, updateStore } from './storage'
+import { MediaEffect } from './effects/MediaEffects'
+import type { HassEntities } from './entities'
+import { useEntityFormatters } from './hass/names'
+import { TvWeatherControl } from './weather/TvWeatherControl'
+import { isTv, useTvWidgets } from './weather/weather'
 
 /* Home Assistant on a Pascal project: the visitor connects their own Home Assistant, its entities
    are linked to the plan's items (src/home/link), and the linked items get their effects, pins and
@@ -111,6 +116,44 @@ export type Question =
   | { kind: 'area'; area: string; choices: Room[]; devices: number }
   | { kind: 'entity'; link: Link }
 
+/**
+ * Where a TV's screen goes and which way it faces. On a wall, the side of the wall its model is drawn
+ * on (a wall two rooms share has two). Standing (on a unit, the floor): whichever of the model's four
+ * sides looks most toward the middle of its room, as a TV is set facing the room, whatever way its
+ * model was built facing.
+ */
+function screenAnchor(t: Thing, nodes: GraphNodes, source: ViewerSource, areas: Area[]): Anchor {
+  const anchor: Anchor = { ...anchorOf(t, t.rooms[0]?.id ?? 'home'), position: drawnCentre(source, t) }
+  const [px, , pz] = anchor.position
+  const parent = nodes[t.id]?.parentId
+  if (parent && nodes[parent]?.type === 'wall') {
+    const [lx, , lz] = graphPlacement(nodes, t.id).position
+    if (Math.hypot(px - lx, pz - lz) > 0.01) anchor.rotationY = turnFacing(px - lx, pz - lz)
+    return anchor
+  }
+  const room = areas.find((a) => a.id === t.rooms[0]?.id)
+  if (!room) return anchor
+  const [x0, z0, x1, z1] = room.bounds
+  const dx = (x0 + x1) / 2 - px
+  const dz = (z0 + z1) / 2 - pz
+  if (Math.hypot(dx, dz) < 0.05) return anchor
+  // the anchor's turn faces (cos r, -sin r) on the plan (`turnFacing`)
+  let best = 0
+  let bestDot = -Infinity
+  for (let k = 0; k < 4; k++) {
+    const r = anchor.rotationY + (k * Math.PI) / 2
+    const dot = Math.cos(r) * dx - Math.sin(r) * dz
+    if (dot > bestDot) {
+      bestDot = dot
+      best = k
+    }
+  }
+  anchor.rotationY += (best * Math.PI) / 2
+  // a quarter turn swaps which of the model's sides is deep and which across
+  if (best % 2 && anchor.size) anchor.size = [anchor.size[2], anchor.size[1], anchor.size[0]]
+  return anchor
+}
+
 export type HomeLayer = ReturnType<typeof useHomeLayer>
 
 /**
@@ -132,6 +175,8 @@ export function useHomeLayer({ projectId, source, ready }: { projectId: string; 
   const linkAnswers = useAnswers('links', projectId, hassUrl)
   const roomAnswers = useAnswers('areas', projectId, hassUrl)
   const picks = linkAnswers.answers
+  // which TVs show the weather: kept with the links, per project and Home Assistant
+  useEffect(() => useTvWidgets.getState().bind(projectId, hassUrl), [projectId, hassUrl])
 
   const nodes = source.nodes as unknown as GraphNodes
   // items linked by hand are read even where the word table finds no device in them
@@ -164,8 +209,8 @@ export function useHomeLayer({ projectId, source, ready }: { projectId: string; 
     return links.flatMap((l): HomeDevice[] => {
       const t = l.thingId ? byId.get(l.thingId) : undefined
       if (t) {
-        const anchor = anchorOf(t, l.roomId ?? t.rooms[0]?.id ?? 'home')
-        return [{ entityId: l.entityId, nodeId: t.id, anchor: { ...anchor, position: drawnCentre(source, t) }, ...(QUIET_KINDS.has(t.kind) ? { effect: 'none' as const } : t.type === 'door' || t.type === 'window' ? { effect: 'model' as const } : {}) }]
+        const anchor = t.kind === 'tv' ? { ...screenAnchor(t, nodes, source, areas), area: l.roomId ?? t.rooms[0]?.id ?? 'home' } : { ...anchorOf(t, l.roomId ?? t.rooms[0]?.id ?? 'home'), position: drawnCentre(source, t) }
+        return [{ entityId: l.entityId, nodeId: t.id, anchor, ...(QUIET_KINDS.has(t.kind) ? { effect: 'none' as const } : t.type === 'door' || t.type === 'window' ? { effect: 'model' as const } : {}) }]
       }
       // what reads its room (a thermometer): a pin in the room. A device the plan does not draw stays
       // off the plan (the panel's Home tab), never an effect in mid-air
@@ -174,9 +219,17 @@ export function useHomeLayer({ projectId, source, ready }: { projectId: string; 
       const [x0, z0, x1, z1] = area.bounds
       return [{ entityId: l.entityId, anchor: { position: [(x0 + x1) / 2, 1.5, (z0 + z1) / 2], rotationY: 0, mount: 'wall', area: area.id } }]
     })
-  }, [ready, links, plan, areas, source])
+  }, [ready, links, plan, areas, source, nodes])
 
   const kept = useMemo(() => new Set(devices.flatMap((d) => (d.nodeId ? [d.nodeId] : []))), [devices])
+
+  // the plan's TVs Home Assistant drives none of: the weather can still go on their screens
+  const planTvs = useMemo(() => {
+    if (!ready) return []
+    return plan.things
+      .filter((t) => t.kind === 'tv' && !kept.has(t.id))
+      .map((t) => ({ id: t.id, label: t.label, anchor: screenAnchor(t, nodes, source, areas) }))
+  }, [ready, plan.things, kept, source, nodes, areas])
 
   // what can be offered to link: a device Home Assistant has now, never one it lists as unavailable
   // (offline or gone) or only keeps an entry for (`restored`: removed, or its integration not loaded)
@@ -214,7 +267,7 @@ export function useHomeLayer({ projectId, source, ready }: { projectId: string; 
   }, [report, links, infos])
 
   return {
-    status, connected: status === 'connected', entities, devices, areas, areaPairings: report.areas, kept, links, questions, infos, things: plan.things, rooms: plan.rooms, source,
+    status, connected: status === 'connected', entities, devices, planTvs, areas, areaPairings: report.areas, kept, links, questions, infos, things: plan.things, rooms: plan.rooms, source,
     /** Links an entity to a thing by hand, or to nothing. */
     pick: linkAnswers.answer,
     /** Takes back a hand-made link: the matching decides again. */
@@ -242,6 +295,7 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
     <>
       <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
       {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={home.entities} layer={layer} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
+      {home.connected && home.planTvs.map((tv) => <PlanTvWeather key={tv.id} tv={tv} entities={home.entities} />)}
     </>
   )
 }
@@ -535,6 +589,7 @@ function LinkCard({ home, itemId, onClose, roomId = null }: { home: HomeLayer; i
   const room = (roomId ? home.rooms.find((r) => r.id === roomId) : undefined) ?? null
   const linked = home.links.filter((l) => l.thingId === itemId)
   const nameOfEntity = (id: string) => home.entities[id]?.attributes.friendly_name ?? id
+  const formatters = useEntityFormatters()
   const labelOfThing = (id: string) => home.things.find((t) => t.id === id)?.label ?? nodes[id]?.name ?? 'another item'
   // how well a device fits this item: its kind first, then its room
   const score = useCallback((e: EntityInfo) => {
@@ -579,6 +634,9 @@ function LinkCard({ home, itemId, onClose, roomId = null }: { home: HomeLayer; i
         </div>
         <Button className="rounded-full" onClick={onClose} size="sm" variant="ghost">Close</Button>
       </div>
+      {thing?.kind === 'tv' && !linked.some((l) => isTv(home.entities[l.entityId])) && (
+        <TvWeatherControl tvId={itemId} tvName={label} entities={home.entities} formatters={formatters} />
+      )}
       {linked.length > 0 && (
         <ul className="grid gap-1">
           {linked.map((l) => (
@@ -632,4 +690,15 @@ function blink(call: (domain: string, service: string, data: Record<string, unkn
   if (domain === 'light') return call('light', 'turn_on', { entity_id: entityId, flash: 'short' })
   call('homeassistant', 'toggle', { entity_id: entityId })
   window.setTimeout(() => call('homeassistant', 'toggle', { entity_id: entityId }), 1500)
+}
+
+/**
+ * A TV of the plan that Home Assistant drives none of, with the weather on: its screen, as a linked
+ * TV's (`MediaEffect`), standing in for a TV that is on and plays nothing.
+ */
+function PlanTvWeather({ tv, entities }: { tv: HomeLayer['planTvs'][number]; entities: HassEntities }) {
+  const on = useTvWidgets((s) => s.widgets[tv.id]?.widget === 'weather')
+  const entity = useMemo(() => ({ entity_id: tv.id, state: 'on', attributes: { device_class: 'tv', friendly_name: tv.label } }), [tv.id, tv.label])
+  if (!on) return null
+  return <MediaEffect entity={entity} device={{ entityId: tv.id, anchor: tv.anchor }} entities={entities} floorY={FLOOR_Y} />
 }

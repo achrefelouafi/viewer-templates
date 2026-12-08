@@ -2,6 +2,7 @@ import { Button } from '@pascal-app/viewer/ui'
 import { ChevronDown, MapPin, Search, X } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { EntityDetails } from '../controls/EntityDetails'
+import { WeatherCard } from './WeatherCard'
 import { stateActive, stateColorCss } from '../controls/stateColors'
 import {
   domainOf,
@@ -622,6 +623,12 @@ export function RoomGrid({
             </div>
           ) : (
             <>
+              {/* the weather, from Home Assistant (the one a TV shows first), above the rooms */}
+              {!query.trim() && activeCategory === 'all' && (
+                <div className="max-w-xl">
+                  <WeatherCard entities={entities} formatters={formatters} selected={openEntityId} sheetId={sheetId} onOpen={openEntity} />
+                </div>
+              )}
               {namedGroups.length > 0 && (
                 <div className="columns-1 gap-4 sm:columns-2 lg:columns-3 2xl:columns-4">
                   {namedGroups.map((group, index) => (

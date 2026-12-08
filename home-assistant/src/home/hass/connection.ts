@@ -92,6 +92,8 @@ type HassState = {
   language: string
   temperatureUnit: string
   unitSystem: UnitSystem
+  /** The home's name in Home Assistant (its `location_name`, e.g. 'Home'). */
+  locationName: string
   /** Flat dotted translation map from `frontend/get_translations` (entity_component + entity). */
   translations: Record<string, string>
   /** Icon maps from `frontend/get_icons` (entity_component + entity). */
@@ -257,6 +259,7 @@ async function readRegistry(connection: Connection): Promise<{
 type HassConfigResponse = {
   language?: string
   unit_system?: Partial<UnitSystem>
+  location_name?: string
   components?: string[]
 }
 
@@ -272,6 +275,7 @@ async function readConfig(connection: Connection): Promise<{
   language: string
   temperatureUnit: string
   unitSystem: UnitSystem
+  locationName: string
 }> {
   try {
     const cfg = await connection.sendMessagePromise<HassConfigResponse>({ type: 'get_config' })
@@ -287,9 +291,10 @@ async function readConfig(connection: Connection): Promise<{
       language: cfg.language || 'en',
       temperatureUnit: unitSystem.temperature,
       unitSystem,
+      locationName: cfg.location_name || '',
     }
   } catch {
-    return { language: 'en', temperatureUnit: DEFAULT_UNIT_SYSTEM.temperature, unitSystem: DEFAULT_UNIT_SYSTEM }
+    return { language: 'en', temperatureUnit: DEFAULT_UNIT_SYSTEM.temperature, unitSystem: DEFAULT_UNIT_SYSTEM, locationName: '' }
   }
 }
 
@@ -370,7 +375,7 @@ export const useHass = create<HassState>((set, get) => {
     set({ status: 'connecting', error: null, hassUrl: auth.data.hassUrl })
     try {
       const connection = await createConnection({ auth })
-      const [{ areaOf, registryOf }, { language, temperatureUnit, unitSystem }] = await Promise.all([
+      const [{ areaOf, registryOf }, { language, temperatureUnit, unitSystem, locationName }] = await Promise.all([
         readRegistry(connection),
         readConfig(connection),
       ])
@@ -419,6 +424,7 @@ export const useHass = create<HassState>((set, get) => {
         language,
         temperatureUnit,
         unitSystem,
+        locationName,
         translations,
         icons,
       })
@@ -467,6 +473,7 @@ export const useHass = create<HassState>((set, get) => {
     language: 'en',
     temperatureUnit: DEFAULT_UNIT_SYSTEM.temperature,
     unitSystem: DEFAULT_UNIT_SYSTEM,
+    locationName: '',
     translations: {},
     icons: EMPTY_ICONS,
     connection: null,
@@ -542,6 +549,7 @@ export const useHass = create<HassState>((set, get) => {
         language: 'en',
         temperatureUnit: DEFAULT_UNIT_SYSTEM.temperature,
         unitSystem: DEFAULT_UNIT_SYSTEM,
+        locationName: '',
         translations: {},
         icons: EMPTY_ICONS,
         error: null,
