@@ -43,6 +43,12 @@ const CUT_KINDS = new Set(['wall', 'door', 'window', 'garage-door', 'fence', 'fe
  * clicked and linked, and show their state (a door opening, blinds closing).
  */
 const CUT_SOLIDS = new Set(['wall', 'fence', 'column'])
+/**
+ * Pascal's merged copy of a storey's walls (`@pascal-app/nodes` wall batching): once 8 or more of
+ * a storey's walls share one set of finishes (outer walls, typically), they draw from this one mesh,
+ * owned by the level, and their own meshes are taken off the scene layer. It is cut with them.
+ */
+const WALL_BATCH = 'wall-batch'
 /** Set in a wall: what counts as the room's when it sits in one of the room's own walls. */
 const ROOM_OPENING_KINDS = new Set(['door', 'window', 'garage-door', 'fence-gate'])
 /** How far from a room's outline an opening's middle may be and still be in the room's wall (m). */
@@ -1292,7 +1298,7 @@ export function HomeNoir({ source, keep, hide, room = null }: {
     for (const [mesh, saved] of meshes) {
       const wanted = storey != null && mesh.parent != null
         && (storey.levelId == null || saved.levelId === storey.levelId)
-        && ((saved.kind != null && CUT_SOLIDS.has(saved.kind))
+        && ((saved.kind != null && CUT_SOLIDS.has(saved.kind)) || mesh.name === WALL_BATCH
           || ((saved.onWall || (saved.kind != null && CUT_KINDS.has(saved.kind))) && !ownedByRoom(mesh, saved.kind, storey.outline)))
       const known = cut.current.has(mesh)
       if (!wanted) {
