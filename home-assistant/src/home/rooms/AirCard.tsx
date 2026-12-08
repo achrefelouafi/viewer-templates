@@ -6,7 +6,7 @@ import { SetupHelp } from '../weather/WeatherSetupHelp'
 /*
  * Easy access's air quality, a card of its own beside the weather: the band's colour and name, the
  * index on a scale of the bands, and what drives it, from the World Air Quality Index integration.
- * The debug popup's air stands in while it is open. Turned off in Easy access's settings, nothing;
+ * Turned off in Easy access's settings, nothing;
  * with no index in Home Assistant, a greyed card saying how to add one.
  */
 

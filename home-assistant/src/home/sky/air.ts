@@ -2,11 +2,10 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { HassEntities } from '../entities'
 import { useHass } from '../hass/connection'
-import { useWeatherPreview } from './WeatherPreview'
 
 /* The air outside, from the World Air Quality Index integration (`waqi`) in Home Assistant: the
    index (US EPA scale, 0–500) at the nearest station, and which pollutant drives it. Any other
-   outdoor index (a sensor of class `aqi` in no area) does too. The weather preview may stand in. */
+   outdoor index (a sensor of class `aqi` in no area) does too. */
 
 export type Air = {
   /** The index, 0–500 (US EPA). */
@@ -51,17 +50,11 @@ function findAir(entities: HassEntities, registry: Record<string, { platform: st
   return { aqi: Number(pick.state), dominant, station: typeof name === 'string' ? name.replace(/\s*air quality index$/i, '') : null }
 }
 
-/** The air outside now, or null when Home Assistant has no outdoor index; the preview's while it is on. */
+/** The air outside now, or null when Home Assistant has no outdoor index. */
 export function useAir(entities: HassEntities): Air | null {
   const registry = useHass((s) => s.registryOf)
   const areaOf = useHass((s) => s.areaOf)
-  const active = useWeatherPreview((s) => s.on)
-  const aqi = useWeatherPreview((s) => s.aqi)
-  const dom = useWeatherPreview((s) => s.pollutant)
-  const pAqi = active ? aqi : null
-  const pDom = active ? dom : null
-  const live = useMemo(() => findAir(entities, registry, areaOf), [entities, registry, areaOf])
-  return useMemo(() => (pAqi != null ? { aqi: pAqi, dominant: pDom, station: live?.station ?? 'Preview' } : live), [pAqi, pDom, live])
+  return useMemo(() => findAir(entities, registry, areaOf), [entities, registry, areaOf])
 }
 
 const AIR_KEY = 'pascal-ha-air'

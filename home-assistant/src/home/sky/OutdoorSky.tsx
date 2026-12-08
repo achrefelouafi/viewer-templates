@@ -9,7 +9,6 @@ import { N, type Node, pointCoord, pointQuad, quadPoints, shader } from '../tsl'
 import { WeatherConditionIcon } from '../weather/icons'
 import { type Air, aqiBand, aqiDensity } from './air'
 import { compassPoint, moonPhase, planDir, sunAt, sunPath, windMs } from './sky'
-import { useWeatherPreview } from './WeatherPreview'
 
 const {
   abs, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cos, cross, float, floor, fract, length,
@@ -113,9 +112,7 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
   const dark = useDark()
   const minute = useMinute()
   const roof = useRoofHeight(levels, 6)
-  // the weather preview (debug) may set the moon's phase; otherwise it is today's
-  const previewMoon = useWeatherPreview((s) => (s.on ? s.moon : null))
-  const phase = previewMoon ?? moonPhase(new Date(minute * 60_000))
+  const phase = moonPhase(new Date(minute * 60_000))
   const ink = palette(dark)
 
   // the home's footprint: the centre everything turns round, and how far out the sky sits

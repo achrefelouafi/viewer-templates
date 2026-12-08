@@ -1,11 +1,10 @@
 import { Button } from '@pascal-app/viewer/ui'
-import { Bug, ChevronDown, MapPin, Search, X } from 'lucide-react'
+import { ChevronDown, MapPin, Search, X } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { EntityDetails } from '../controls/EntityDetails'
 import { EasyAccessSettings } from './EasyAccessSettings'
 import { AirCard } from './AirCard'
 import { WeatherCard } from './WeatherCard'
-import { setDebug, useWeatherPreview } from '../sky/WeatherPreview'
 import { stateActive, stateColorCss } from '../controls/stateColors'
 import {
   domainOf,
@@ -461,7 +460,6 @@ export function RoomGrid({
 
   const categories = useMemo(() => availableCategories(entities, areaOf), [entities, areaOf])
   const activeCategory: RoomCategory = categories.some((c) => c.id === category) ? category : 'all'
-  const debug = useWeatherPreview((s) => s.on)
 
   const groups = useMemo(
     () => groupByRoom(entities, areaOf, { query, category: activeCategory }),
@@ -576,9 +574,12 @@ export function RoomGrid({
               </button>
             </div>
 
-            <div className="rooms-no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
-              {categories.length > 1 && (
-              <div role="group" aria-label="Filter by device type" className="contents">
+            {categories.length > 1 && (
+              <div
+                role="group"
+                aria-label="Filter by device type"
+                className="rooms-no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+              >
                 {categories.map((chip) => {
                   const pressed = activeCategory === chip.id
                   return (
@@ -598,25 +599,7 @@ export function RoomGrid({
                   )
                 })}
               </div>
-              )}
-              {/* the debug mode (the weather preview), on its own, apart from the filters */}
-              <span aria-hidden="true" className={`mx-1 h-4 w-px shrink-0 bg-foreground/15 ${categories.length > 1 ? '' : 'hidden'}`} />
-              <button
-                type="button"
-                aria-pressed={debug}
-                aria-label="Debug: weather preview"
-                title="Weather preview, a debug mode for demos. Only on this page"
-                onClick={() => setDebug(!debug)}
-                className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 font-medium text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
-                  debug
-                    ? 'bg-amber-400 text-black shadow-sm'
-                    : 'border border-amber-400/40 bg-foreground/[0.04] text-amber-500 hover:bg-amber-400/15 dark:text-amber-400'
-                }`}
-              >
-                <Bug aria-hidden="true" className="size-3.5" />
-                Debug
-              </button>
-            </div>
+            )}
           </div>
         </header>
 

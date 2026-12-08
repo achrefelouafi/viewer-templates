@@ -6,7 +6,6 @@ import { type Anchor, type Area, domainOf, type FieldKind, type HomeDevice } fro
 import { useHass } from './hass/connection'
 import { HomeEffects, type PinRefs } from './HomeEffects'
 import { OutdoorSky } from './sky/OutdoorSky'
-import { usePreviewEntities } from './sky/WeatherPreview'
 import { useAir, useAirWidget } from './sky/air'
 import { useSkyLayer } from './sky/sky'
 import { defaultWeatherId } from './weather/weather'
@@ -299,8 +298,7 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   const temperatureUnit = useHass((s) => s.temperatureUnit)
   const location = useHass((s) => s.location)
   const skyOn = useSkyLayer((s) => s.on)
-  // the weather preview (a debug mode) stands in for the weather and the sun while it is on
-  const entities = usePreviewEntities(home.entities)
+  const entities = home.entities
   const weatherId = home.connected ? defaultWeatherId(entities) : null
   const air = useAir(entities)
   const airOn = useAirWidget((s) => s.sky)
