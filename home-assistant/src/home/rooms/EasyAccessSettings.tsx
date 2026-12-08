@@ -1,16 +1,23 @@
-import { SlidersHorizontal } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { Box, Bug, Compass, LayoutGrid, SlidersHorizontal } from 'lucide-react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { WeatherConditionIcon } from '../weather/icons'
+import { useSkyLayer } from '../sky/sky'
+import { useWeatherPreview } from '../sky/WeatherPreview'
 import { useWeatherWidget } from '../weather/weather'
 
 /**
- * Easy access's own settings, behind a round button in its header: for now, whether the weather
- * card shows above the rooms. Kept in this browser.
+ * Easy access's own settings, behind a round button in its header, in two groups so it is clear where
+ * each shows: in Easy access itself (2D: the weather card above the rooms) and in the 3D view (the sky
+ * round the home). Kept in this browser.
  */
 export function EasyAccessSettings() {
   const [open, setOpen] = useState(false)
   const weatherOn = useWeatherWidget((s) => s.on)
   const setWeatherOn = useWeatherWidget((s) => s.setOn)
+  const skyOn = useSkyLayer((s) => s.on)
+  const setSkyOn = useSkyLayer((s) => s.setOn)
+  const previewOn = useWeatherPreview((s) => s.on)
+  const setPreview = useWeatherPreview((s) => s.set)
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
 
@@ -56,26 +63,71 @@ export function EasyAccessSettings() {
           id={id}
           role="dialog"
         >
-          <p className="mb-2 px-1 font-semibold text-sm">Widgets</p>
-          <label className="flex cursor-pointer items-center gap-3 rounded-xl p-1.5 hover:bg-foreground/[0.05]">
-            <WeatherConditionIcon state="partlycloudy" size={28} />
-            <span className="grid min-w-0 flex-1">
-              <b className="font-medium text-sm">Weather</b>
-              <small className="text-muted-foreground text-xs">From Home Assistant, above the rooms</small>
-            </span>
-            <button
-              aria-checked={weatherOn}
-              aria-label="Show the weather"
-              className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${weatherOn ? 'bg-foreground' : 'bg-foreground/20'}`}
-              onClick={() => setWeatherOn(!weatherOn)}
-              role="switch"
-              type="button"
-            >
-              <i className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-background shadow transition-transform ${weatherOn ? 'translate-x-4' : ''}`} />
-            </button>
-          </label>
+          <Section icon={<LayoutGrid aria-hidden="true" className="size-3.5" />} title="In Easy access" badge="2D">
+            <Row icon={<WeatherConditionIcon state="partlycloudy" size={28} />} title="Weather card" hint="Today and the next days, above the rooms" label="Show the weather card" on={weatherOn} onChange={setWeatherOn} />
+          </Section>
+          <hr className="my-2 border-border/60" />
+          <Section icon={<Box aria-hidden="true" className="size-3.5" />} title="In the 3D view" badge="3D">
+            <Row
+              icon={<Compass aria-hidden="true" className="size-5 text-amber-400" />}
+              title="Sun and wind"
+              hint="The sun, wind, clouds and a compass round the home, live"
+              label="Show the sun and wind in 3D"
+              on={skyOn}
+              onChange={setSkyOn}
+            />
+            <Row
+              icon={<Bug aria-hidden="true" className="size-5 text-amber-400" />}
+              title="Weather preview"
+              hint="Debug: try every weather in 3D, for a demo. Only on this page"
+              label="Weather preview, debug mode"
+              on={previewOn}
+              onChange={(on) => {
+                setPreview({ on, playing: false })
+                // the preview shows in the sky, so it turns the sky on with it
+                if (on) setSkyOn(true)
+              }}
+            />
+          </Section>
         </div>
       )}
     </div>
+  )
+}
+
+/** A group of settings: where its widgets show, with a 2D or 3D badge. */
+function Section({ icon, title, badge, children }: { icon: ReactNode; title: string; badge: '2D' | '3D'; children: ReactNode }) {
+  return (
+    <section aria-label={title}>
+      <p className="mb-1.5 flex items-center gap-1.5 px-1 text-muted-foreground text-xs">
+        {icon}
+        <span className="flex-1 font-medium">{title}</span>
+        <span className="rounded-full border border-border/60 px-1.5 py-px font-mono font-semibold text-[10px] text-foreground/80">{badge}</span>
+      </p>
+      {children}
+    </section>
+  )
+}
+
+/** One widget's switch. */
+function Row({ icon, title, hint, label, on, onChange }: { icon: ReactNode; title: string; hint: string; label: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-3 rounded-xl p-1.5 hover:bg-foreground/[0.05]">
+      <span className="grid size-7 shrink-0 place-items-center">{icon}</span>
+      <span className="grid min-w-0 flex-1">
+        <b className="font-medium text-sm">{title}</b>
+        <small className="text-muted-foreground text-xs">{hint}</small>
+      </span>
+      <button
+        aria-checked={on}
+        aria-label={label}
+        className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${on ? 'bg-foreground' : 'bg-foreground/20'}`}
+        onClick={() => onChange(!on)}
+        role="switch"
+        type="button"
+      >
+        <i className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-background shadow transition-transform ${on ? 'translate-x-4' : ''}`} />
+      </button>
+    </label>
   )
 }

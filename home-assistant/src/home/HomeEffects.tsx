@@ -42,7 +42,7 @@ import {
 export type PinRefs = MutableRefObject<Record<string, HTMLElement | null>>
 
 /** Every device's effect, the floor field for the chosen reading, the pins and the press targets. */
-export function HomeEffects({ devices, areas, indoor = areas, entities, layer, temperatureUnit = '°C', levelOf, floorY, pins, selected = null, onPress }: {
+export function HomeEffects({ devices, areas, indoor = areas, entities, layer, temperatureUnit = '°C', levelOf, precipitation = true, floorY, pins, selected = null, onPress }: {
   /** The device the camera is on: some effects (the router's links) only show in full for it. */
   selected?: string | null
   devices: HomeDevice[]
@@ -56,6 +56,8 @@ export function HomeEffects({ devices, areas, indoor = areas, entities, layer, t
   temperatureUnit?: string
   /** A floor's object in the scene, so a room's field lies on its own floor, not the ground's. */
   levelOf?: (levelId: string) => THREE.Object3D | undefined
+  /** Whether rain and snow fall here; off while the sky round the home draws them. */
+  precipitation?: boolean
   floorY: number
   pins: PinRefs
   onPress: (entityId: string) => void
@@ -122,7 +124,7 @@ export function HomeEffects({ devices, areas, indoor = areas, entities, layer, t
       })}
       {/* the weather has no place of its own: it sets the sky and falls over the grounds */}
       {Object.values(entities).filter((e) => e.entity_id.startsWith('weather.')).slice(0, 1).map((e) => (
-        <WeatherEffect key={e.entity_id} entity={e} bounds={weatherBounds(areas)} />
+        <WeatherEffect key={e.entity_id} entity={e} bounds={weatherBounds(areas)} fall={precipitation} />
       ))}
       {fields.map(({ area, input }) => input && <FieldEffect key={area.id} area={area} floorY={floorY} input={input} level={area.levelId && levelOf ? () => levelOf(area.levelId!) : undefined} />)}
       {indoor.map((area) => <NoiseEffect key={area.id} area={area} floorY={floorY} devices={devices} entities={entities} indoorIds={indoorIds} visible={noise} />)}

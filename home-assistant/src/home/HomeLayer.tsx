@@ -5,6 +5,10 @@ import * as THREE from 'three'
 import { type Anchor, type Area, domainOf, type FieldKind, type HomeDevice } from './entities'
 import { useHass } from './hass/connection'
 import { HomeEffects, type PinRefs } from './HomeEffects'
+import { OutdoorSky } from './sky/OutdoorSky'
+import { usePreviewEntities } from './sky/WeatherPreview'
+import { useSkyLayer } from './sky/sky'
+import { defaultWeatherId } from './weather/weather'
 import { HomeAssistantLogo } from './HomeAssistantLogo'
 import { HomePanel } from './HomePanel'
 import { HomeSignIn, useSplashFade } from './Splash'
@@ -292,11 +296,35 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   room?: string | null
 }) {
   const temperatureUnit = useHass((s) => s.temperatureUnit)
+  const location = useHass((s) => s.location)
+  const skyOn = useSkyLayer((s) => s.on)
+  // the weather preview (a debug mode) stands in for the weather and the sun while it is on
+  const entities = usePreviewEntities(home.entities)
+  const weatherId = home.connected ? defaultWeatherId(entities) : null
+  // the floors shown, for the sky to find the roof: with a floor picked, it and those under it (the
+  // floors above step aside, out of the way, and must not lift the clouds); else every floor
+  const pickedLevel = useViewer((s) => s.selection.levelId)
+  const levelIds = useMemo(() => {
+    const all = Object.values(home.source.nodes as Record<string, { id?: string; type?: string; level?: number } | undefined>).flatMap((n) =>
+      n?.type === 'level' && n.id ? [{ id: n.id, level: n.level ?? 0 }] : [],
+    )
+    const picked = all.find((l) => l.id === pickedLevel)
+    return (picked ? all.filter((l) => l.level <= picked.level) : all).map((l) => l.id)
+  }, [home.source.nodes, pickedLevel])
+  const levels = useCallback(() => levelIds.flatMap((id) => home.source.objectFor(id) ?? []), [levelIds, home.source])
+  // true north on the plan, as Pascal's site keeps it (radians, clockwise from plan −z)
+  const northRotation = useMemo(() => {
+    const site = Object.values(home.source.nodes as Record<string, { type?: string; northRotation?: number } | undefined>).find((n) => n?.type === 'site')
+    return typeof site?.northRotation === 'number' ? site.northRotation : 0
+  }, [home.source.nodes])
   return (
     <>
       <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
-      {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={home.entities} layer={layer} temperatureUnit={temperatureUnit} levelOf={home.source.objectFor} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
-      {home.connected && home.planTvs.map((tv) => <PlanTvWeather key={tv.id} tv={tv} entities={home.entities} />)}
+      {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={entities} layer={layer} temperatureUnit={temperatureUnit} levelOf={home.source.objectFor} precipitation={!skyOn} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
+      {home.connected && skyOn && home.areas.length > 0 && (
+        <OutdoorSky areas={home.areas} weather={weatherId ? entities[weatherId] : undefined} sun={entities['sun.sun']} northRotation={northRotation} location={location} levels={levels} />
+      )}
+      {home.connected && home.planTvs.map((tv) => <PlanTvWeather key={tv.id} tv={tv} entities={entities} />)}
     </>
   )
 }

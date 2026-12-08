@@ -195,11 +195,13 @@ export function DoorbellEffect({ entity, device }: FamilyProps) {
 
 /* ---------------- the weather ---------------- */
 
+const fract01 = (x: number) => x - Math.floor(x)
 const WET = ['rainy', 'pouring', 'lightning-rainy', 'snowy', 'snowy-rainy', 'hail']
 
 /** The weather entity sets Pascal's sky (clear, fair, cloudy, overcast) and, when it is wet, rain or
-    snow falls over the grounds; lightning flashes in a storm. */
-export function WeatherEffect({ entity, bounds }: { entity: HassEntity; bounds: [number, number, number, number] }) {
+    snow falls over the grounds; lightning flashes in a storm. With `fall` off, nothing falls here:
+    the sky round the home (`sky/OutdoorSky`) draws the rain and snow instead. */
+export function WeatherEffect({ entity, bounds, fall: falls = true }: { entity: HassEntity; bounds: [number, number, number, number]; fall?: boolean }) {
   const condition = entity.state
   useEffect(() => {
     useViewer.getState().setWeather(skyFor(condition))
@@ -211,11 +213,13 @@ export function WeatherEffect({ entity, bounds }: { entity: HassEntity; bounds: 
   const snow = condition.startsWith('snowy')
   useFrame((st, dt) => {
     const t = st.clock.elapsedTime
-    k.current = approach(k.current, WET.includes(condition) ? (condition === 'pouring' ? 1 : 0.6) : 0, dt, 1.5)
+    k.current = approach(k.current, falls && WET.includes(condition) ? (condition === 'pouring' ? 1 : 0.6) : 0, dt, 1.5)
     fall.mat.uniforms.uColor.value.set(snow ? '#ffffff' : '#9fc6ff')
-    fall.update((out, life, seed) => {
-      const sx = (seed * 7.919) % 1
-      const sz = (seed * 3.137) % 1
+    // nothing falling (dry, or the sky round the home draws it): skip moving 900 drops
+    if (k.current > 0.005) fall.update((out, life, seed) => {
+      // two unrelated hashes of the seed, so the drops scatter instead of lining up in rows
+      const sx = fract01(Math.sin(seed * 12.9898 + 1.7) * 43758.5453)
+      const sz = fract01(Math.sin(seed * 78.233 + 4.3) * 24634.6345)
       const drift = snow ? Math.sin(t + seed * 30) * 0.4 : 0
       out.set(x0 + sx * (x1 - x0) + drift, 9 - life * 9, z0 + sz * (z1 - z0))
     }, t, snow ? 0.12 : 0.9, k.current * (snow ? 0.8 : 0.45))
@@ -223,7 +227,7 @@ export function WeatherEffect({ entity, bounds }: { entity: HassEntity; bounds: 
   })
   return (
     <>
-      <primitive object={fall.points} />
+      {falls && <primitive object={fall.points} />}
       <ambientLight ref={flash} intensity={0} color="#dfe8ff" />
     </>
   )
