@@ -4,12 +4,14 @@ import { nameOf } from '../entities'
 import { useHass } from '../hass/connection'
 import type { EntityFormatters } from '../hass/names'
 import { WeatherConditionIcon } from '../weather/icons'
-import { defaultWeatherId, type ForecastItem, useTvWidgets, useWeatherForecasts } from '../weather/weather'
+import { defaultWeatherId, type ForecastItem, useTvWidgets, useWeatherForecasts, useWeatherWidget } from '../weather/weather'
+import { WeatherSetupHelp } from '../weather/WeatherSetupHelp'
 
 /*
  * Easy access's weather, in the shape of Home Assistant's weather forecast card: the condition's
  * illustration and the temperature, the condition and the place, then the next days. The weather a
- * TV shows comes first; a click opens Home Assistant's own weather dialog in the side sheet.
+ * TV shows comes first; a click opens Home Assistant's own weather dialog in the side sheet. Turned
+ * off in Easy access's settings, nothing; with no weather in Home Assistant, a greyed card with how to add one.
  */
 
 const deg = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? `${Math.round(v)}°` : '–')
@@ -27,13 +29,15 @@ export function WeatherCard({ entities, formatters, selected, sheetId, onOpen }:
   sheetId: string
   onOpen: (id: string, trigger: HTMLButtonElement) => void
 }) {
+  const on = useWeatherWidget((s) => s.on)
   const widgets = useTvWidgets((s) => s.widgets)
   const place = useHass((s) => s.locationName)
   const shown = Object.values(widgets).find((w) => w.widget === 'weather' && entities[w.weatherEntityId])?.weatherEntityId
   const id = shown ?? defaultWeatherId(entities)
   const weather = id ? entities[id] : undefined
   const { daily } = useWeatherForecasts(weather)
-  if (!weather) return null
+  if (!on) return null
+  if (!weather) return <WeatherMissing />
   const night = entities['sun.sun']?.state === 'below_horizon'
   const a = weather.attributes
   const days = nextDays(daily)
@@ -90,5 +94,24 @@ export function WeatherCard({ entities, formatters, selected, sheetId, onOpen }:
         </div>
       )}
     </button>
+  )
+}
+
+/** No weather entity in Home Assistant: a small greyed card, and the question mark that shows how to add one. */
+function WeatherMissing() {
+  return (
+    <div
+      aria-disabled="true"
+      className="rooms-card-in relative z-20 mb-4 flex items-center gap-3 rounded-2xl border border-foreground/[0.12] border-dashed bg-foreground/[0.02] px-4 py-3"
+    >
+      <span aria-hidden="true" className="opacity-40 grayscale">
+        <WeatherConditionIcon state="partlycloudy" size={36} />
+      </span>
+      <span className="grid min-w-0 flex-1">
+        <b className="truncate font-medium text-muted-foreground text-sm">Weather</b>
+        <small className="truncate text-muted-foreground/80 text-xs">Not set up in Home Assistant yet</small>
+      </span>
+      <WeatherSetupHelp align="right" />
+    </div>
   )
 }

@@ -180,3 +180,23 @@ export function useTvWeather(tvId: string, entities: HassEntities): HassEntity |
   const widget = useTvWidgets((s) => s.widgets[tvId])
   return widget?.widget === 'weather' ? entities[widget.weatherEntityId] : undefined
 }
+
+/* Whether Easy access shows the weather card: on unless the visitor turned it off, kept in this
+   browser. With no weather in Home Assistant the card stays, greyed, with how to add one. */
+const WIDGET_KEY = 'pascal-ha-weather-widget'
+const readWidgetOn = () => {
+  try {
+    return localStorage.getItem(WIDGET_KEY) !== 'off'
+  } catch {
+    return true
+  }
+}
+export const useWeatherWidget = create<{ on: boolean; setOn: (on: boolean) => void }>((set) => ({
+  on: readWidgetOn(),
+  setOn: (on) => {
+    try {
+      localStorage.setItem(WIDGET_KEY, on ? 'on' : 'off')
+    } catch {}
+    set({ on })
+  },
+}))

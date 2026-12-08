@@ -2,6 +2,7 @@ import { Button } from '@pascal-app/viewer/ui'
 import { ChevronDown, MapPin, Search, X } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { EntityDetails } from '../controls/EntityDetails'
+import { EasyAccessSettings } from './EasyAccessSettings'
 import { WeatherCard } from './WeatherCard'
 import { stateActive, stateColorCss } from '../controls/stateColors'
 import {
@@ -520,7 +521,7 @@ export function RoomGrid({
         aria-label="Easy access"
         className="rooms-window-in ui-glass corner-smooth relative flex h-full w-full max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 text-foreground backdrop-blur-xl sm:max-h-[min(860px,calc(100%-1rem))] sm:rounded-3xl"
       >
-        <header className="flex-none border-foreground/10 border-b px-4 py-3.5 sm:px-6">
+        <header className="relative z-10 flex-none border-foreground/10 border-b px-4 py-3.5 sm:px-6">
           <div className="flex flex-col gap-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="grid min-w-0 gap-0.5">
@@ -559,6 +560,8 @@ export function RoomGrid({
                   )}
                 </div>
               </div>
+
+              <EasyAccessSettings />
 
               <button
                 type="button"

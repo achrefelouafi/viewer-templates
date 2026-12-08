@@ -4,6 +4,7 @@ import { nameOf } from '../entities'
 import type { EntityFormatters } from '../hass/names'
 import { WeatherConditionIcon } from './icons'
 import { defaultWeatherId, useTvWidgets, weatherEntityIds } from './weather'
+import { WeatherSetupHelp } from './WeatherSetupHelp'
 
 /**
  * Puts Home Assistant's weather on a TV: on the plan, its screen shows the weather whenever nothing
@@ -34,6 +35,7 @@ export function TvWeatherControl({ tvId, tvName, entities, formatters }: { tvId:
               : 'Add a weather integration in Home Assistant'}
           </small>
         </span>
+        {!weather && <WeatherSetupHelp align="right" />}
         {weather && bound && (
           <button type="button" role="switch" aria-checked={on} aria-label={`Show weather on ${tvName}`} onClick={toggle}
             className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${on ? 'bg-foreground' : 'bg-foreground/20'}`}>
