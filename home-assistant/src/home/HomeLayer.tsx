@@ -97,7 +97,7 @@ function areasOf(nodes: GraphNodes): Area[] {
     if (!poly.length) return []
     const xs = poly.map((p) => p[0])
     const zs = poly.map((p) => p[1])
-    return [{ id: n.id, name: n.name ?? n.id, bounds: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] as Area['bounds'] }]
+    return [{ id: n.id, name: n.name ?? n.id, bounds: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] as Area['bounds'], ...(n.parentId ? { levelId: n.parentId } : {}) }]
   })
 }
 
@@ -291,10 +291,11 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   /** The room picked in the explore panel: outlined on its floor. */
   room?: string | null
 }) {
+  const temperatureUnit = useHass((s) => s.temperatureUnit)
   return (
     <>
       <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
-      {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={home.entities} layer={layer} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
+      {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={home.entities} layer={layer} temperatureUnit={temperatureUnit} levelOf={home.source.objectFor} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
       {home.connected && home.planTvs.map((tv) => <PlanTvWeather key={tv.id} tv={tv} entities={home.entities} />)}
     </>
   )

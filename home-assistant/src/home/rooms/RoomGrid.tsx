@@ -197,7 +197,7 @@ function SensorTile({
   const tripped = d === 'binary_sensor' && e.state === 'on'
   const accent =
     fk && Number.isFinite(num)
-      ? fieldColor(fk, num)
+      ? fieldColor(fk, num, e.attributes.unit_of_measurement)
       : tripped || (d === 'sensor' && e.attributes.device_class === 'battery')
         ? stateColorCss(e)
         : null

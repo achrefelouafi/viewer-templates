@@ -266,7 +266,7 @@ export function MoreInfoDefault({
         <>
           {history.length >= 2 && (
             <div className="grid gap-1">
-              <Spark data={history} color={fieldColor(fieldKind, numericVal)} />
+              <Spark data={history} color={fieldColor(fieldKind, numericVal, entity.attributes.unit_of_measurement)} />
               <span className="text-right text-xs text-muted-foreground">
                 {Math.abs(delta) < 10 ** -FIELDS[fieldKind].digits
                   ? 'Steady'

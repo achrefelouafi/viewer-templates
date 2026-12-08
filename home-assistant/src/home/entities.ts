@@ -155,7 +155,7 @@ export type Anchor = {
 }
 
 /** A room, as the floor field maps it: its floor rectangle in plan (x0, z0, x1, z1). */
-export type Area = { id: string; name: string; bounds: [number, number, number, number] }
+export type Area = { id: string; name: string; bounds: [number, number, number, number]; /** The floor (level node) it is on. */ levelId?: string }
 
 /** A device on the model: the entity it shows, and where. */
 export type HomeDevice = {
@@ -265,7 +265,14 @@ export const FIELDS: Record<FieldKind, { label: string; unit: string; stops: Sto
 }
 export const fieldOf = (e: HassEntity): FieldKind | null => (String(e.attributes.device_class) in FIELDS ? (e.attributes.device_class as FieldKind) : null)
 
-export function fieldColor(kind: FieldKind, v: number) {
+/** A reading on its field's own scale: the scale is in °C, so a °F temperature is turned to °C first. */
+export function onFieldScale(kind: FieldKind, v: number, unit?: unknown): number {
+  return kind === 'temperature' && typeof unit === 'string' && /F$/i.test(unit.trim()) ? ((v - 32) * 5) / 9 : v
+}
+
+/** The colour of a reading; `unit` is the reading's own unit (a °F temperature is read as °F). */
+export function fieldColor(kind: FieldKind, value: number, unit?: unknown) {
+  const v = onFieldScale(kind, value, unit)
   const stops = FIELDS[kind].stops
   const x = Math.max(stops[0]![0], Math.min(stops[stops.length - 1]![0], v))
   let i = 0

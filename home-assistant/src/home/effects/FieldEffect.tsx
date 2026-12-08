@@ -14,9 +14,17 @@ export type FieldInput = { color: string; visible: boolean; source?: { at: [numb
 /** Family "field": a sensor's reading painted across its room's floor, on the reading's own colour
     scale. A climate unit or fan working on the room spreads its colour out from where it stands,
     with slow currents running through it. */
-export function FieldEffect({ area, floorY, input }: { area: Area; floorY: number; input: FieldInput }) {
+export function FieldEffect({ area, floorY, input, level }: {
+  area: Area
+  floorY: number
+  input: FieldInput
+  /** The room's floor in the scene: the field rides on it (an upper floor, or one stepped aside), and hides with it. */
+  level?: (() => THREE.Object3D | undefined) | undefined
+}) {
   const [x0, z0, x1, z1] = area.bounds
   const k = useRef(0)
+  const mesh = useRef<THREE.Mesh>(null)
+  const at = useMemo(() => new THREE.Vector3(), [])
   const src = useRef(0)
   const room = useRef(new THREE.Color(input.color))
   const push = useRef(new THREE.Color(input.source?.color ?? input.color))
@@ -49,6 +57,14 @@ export function FieldEffect({ area, floorY, input }: { area: Area; floorY: numbe
   )
 
   useFrame((st, dt) => {
+    const floor = level?.()
+    if (mesh.current && floor) {
+      floor.getWorldPosition(at)
+      mesh.current.position.y = at.y + floorY + 0.03
+      let shown = true
+      for (let o: THREE.Object3D | null = floor; o; o = o.parent) if (!o.visible) shown = false
+      mesh.current.visible = shown
+    }
     k.current = approach(k.current, input.visible ? 1 : 0, dt, 3)
     src.current = approach(src.current, input.source ? input.source.strength : 0, dt, 1.6)
     room.current.lerp(want.set(input.color), 1 - Math.exp(-dt * 3))
@@ -64,7 +80,7 @@ export function FieldEffect({ area, floorY, input }: { area: Area; floorY: numbe
   })
 
   return (
-    <mesh position={[(x0 + x1) / 2, floorY + 0.03, (z0 + z1) / 2]} rotation-x={-Math.PI / 2} material={mat} renderOrder={4} visible>
+    <mesh ref={mesh} position={[(x0 + x1) / 2, floorY + 0.03, (z0 + z1) / 2]} rotation-x={-Math.PI / 2} material={mat} renderOrder={4} visible>
       <planeGeometry args={[x1 - x0, z1 - z0]} />
     </mesh>
   )

@@ -42,7 +42,7 @@ import {
 export type PinRefs = MutableRefObject<Record<string, HTMLElement | null>>
 
 /** Every device's effect, the floor field for the chosen reading, the pins and the press targets. */
-export function HomeEffects({ devices, areas, indoor = areas, entities, layer, floorY, pins, selected = null, onPress }: {
+export function HomeEffects({ devices, areas, indoor = areas, entities, layer, temperatureUnit = '°C', levelOf, floorY, pins, selected = null, onPress }: {
   /** The device the camera is on: some effects (the router's links) only show in full for it. */
   selected?: string | null
   devices: HomeDevice[]
@@ -52,6 +52,10 @@ export function HomeEffects({ devices, areas, indoor = areas, entities, layer, f
   entities: HassEntities
   /** The reading the floor field shows, or null for none. */
   layer: FieldKind | null
+  /** Home Assistant's temperature unit, which a thermostat's target is in. */
+  temperatureUnit?: string
+  /** A floor's object in the scene, so a room's field lies on its own floor, not the ground's. */
+  levelOf?: (levelId: string) => THREE.Object3D | undefined
   floorY: number
   pins: PinRefs
   onPress: (entityId: string) => void
@@ -59,7 +63,10 @@ export function HomeEffects({ devices, areas, indoor = areas, entities, layer, f
   // noise is worked out from the noisy devices themselves (NoiseEffect); the other readings paint
   // each room from its sensor
   const noise = layer === 'sound_pressure'
-  const fields = useMemo(() => areas.map((area) => ({ area, input: fieldInput(area, noise ? null : layer, devices, entities) })), [areas, layer, noise, devices, entities])
+  const fields = useMemo(
+    () => areas.map((area) => ({ area, input: fieldInput(area, noise ? null : layer, temperatureUnit, devices, entities) })),
+    [areas, layer, noise, temperatureUnit, devices, entities],
+  )
   const indoorIds = useMemo(() => new Set(indoor.map((a) => a.id)), [indoor])
   // one entity drives each model's own controls (two would fight over its switch): a fan before
   // the light on it, as the blades are what the model animates
@@ -117,7 +124,7 @@ export function HomeEffects({ devices, areas, indoor = areas, entities, layer, f
       {Object.values(entities).filter((e) => e.entity_id.startsWith('weather.')).slice(0, 1).map((e) => (
         <WeatherEffect key={e.entity_id} entity={e} bounds={weatherBounds(areas)} />
       ))}
-      {fields.map(({ area, input }) => input && <FieldEffect key={area.id} area={area} floorY={floorY} input={input} />)}
+      {fields.map(({ area, input }) => input && <FieldEffect key={area.id} area={area} floorY={floorY} input={input} level={area.levelId && levelOf ? () => levelOf(area.levelId!) : undefined} />)}
       {indoor.map((area) => <NoiseEffect key={area.id} area={area} floorY={floorY} devices={devices} entities={entities} indoorIds={indoorIds} visible={noise} />)}
       <PinTracker devices={devices} pins={pins} selected={selected} />
       {devices.map((d) => <Hit key={d.entityId} id={d.entityId} at={d.anchor.position} r={Math.max(0.22, Math.max(...(d.anchor.size ?? [0.4, 0.4, 0.4])) * 0.55)} onPress={onPress} />)}
@@ -126,7 +133,7 @@ export function HomeEffects({ devices, areas, indoor = areas, entities, layer, f
 }
 
 /** What the floor of one room shows for the chosen reading: the sensor's value, and whatever is changing it. */
-function fieldInput(area: Area, layer: FieldKind | null, devices: HomeDevice[], entities: HassEntities): FieldInput | null {
+function fieldInput(area: Area, layer: FieldKind | null, temperatureUnit: string, devices: HomeDevice[], entities: HassEntities): FieldInput | null {
   const here = devices.filter((d) => d.anchor.area === area.id).map((d) => ({ d, e: entities[d.entityId]! })).filter(({ e }) => e)
   const sensor = layer && here.find(({ e }) => domainOf(e.entity_id) === 'sensor' && fieldOf(e) === layer)
   if (!layer || !sensor) {
@@ -134,14 +141,14 @@ function fieldInput(area: Area, layer: FieldKind | null, devices: HomeDevice[], 
     const any = here.find(({ e }) => domainOf(e.entity_id) === 'sensor' && fieldOf(e))
     return any ? { color: '#ffffff', visible: false } : null
   }
-  const input: FieldInput = { color: fieldColor(layer, Number(sensor.e.state)), visible: true }
+  const input: FieldInput = { color: fieldColor(layer, Number(sensor.e.state), sensor.e.attributes.unit_of_measurement), visible: true }
   for (const { d, e } of here) {
     const at: [number, number] = [d.anchor.position[0], d.anchor.position[2]]
     if (domainOf(e.entity_id) === 'climate' && e.state !== 'off') {
       const a = hvacAction(e)
       const target = Number(e.attributes.temperature ?? 21)
       const s = climateStrength(e)
-      if (layer === 'temperature' && (a === 'cooling' || a === 'heating')) input.source = { at, color: fieldColor(layer, target), strength: s }
+      if (layer === 'temperature' && (a === 'cooling' || a === 'heating')) input.source = { at, color: fieldColor(layer, target, temperatureUnit), strength: s }
       if (layer === 'humidity' && (a === 'cooling' || a === 'drying')) input.source = { at, color: fieldColor(layer, a === 'drying' ? 36 : 44), strength: s }
       if (layer === 'pm25') input.source = { at, color: fieldColor(layer, 5), strength: s }
     }
