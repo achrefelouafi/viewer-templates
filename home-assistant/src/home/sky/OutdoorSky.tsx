@@ -6,9 +6,10 @@ import { isDark } from '../../theme'
 import type { Area, HassEntity } from '../entities'
 import { approach } from '../effects/common'
 import { N, type Node, pointCoord, pointQuad, quadPoints, shader } from '../tsl'
-import { WeatherConditionIcon } from '../weather/icons'
 import { type Air, aqiBand, aqiDensity } from './air'
-import { compassPoint, moonPhase, planDir, sunAt, sunPath, windMs } from './sky'
+import { moonPhase, planDir, sunAt, sunPath, windMs } from './sky'
+import { SeasonDrift } from './season' // TRIAL: season and moon
+import { useWeatherPreview } from './WeatherPreview'
 
 const {
   abs, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cos, cross, float, floor, fract, length,
@@ -112,7 +113,9 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
   const dark = useDark()
   const minute = useMinute()
   const roof = useRoofHeight(levels, 6)
-  const phase = moonPhase(new Date(minute * 60_000))
+  // the weather preview (debug) may set the moon's phase; otherwise it is today's
+  const previewMoon = useWeatherPreview((s) => (s.on ? s.moon : null))
+  const phase = previewMoon ?? moonPhase(new Date(minute * 60_000))
   const ink = palette(dark)
 
   // the home's footprint: the centre everything turns round, and how far out the sky sits
@@ -182,8 +185,8 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
       </Html>
         </>
       )}
+      <SeasonDrift frame={frame} roof={roof} night={!up} additive={ink.blend === THREE.AdditiveBlending} blend={ink.blend} />
       {air && <AirHaze frame={frame} roof={roof} aqi={air.aqi} dir={wind ? planDir(wind.from + 180, northRotation) : [1, 0]} ms={wind?.ms ?? 1} ink={ink} />}
-      {((sky && weather) || air) && <WeatherTag frame={frame} roof={roof} weather={sky ? weather : undefined} air={air} night={!up} />}
     </group>
   )
 }
@@ -787,43 +790,5 @@ function AirHaze({ frame, roof, aqi, dir, ms, ink }: { frame: Frame; roof: Roof;
       <primitive object={ground} />
       <primitive object={motes} />
     </>
-  )
-}
-
-/* ---------------- the weather tag ---------------- */
-
-/** The weather over the home, as a room tag: its icon, the temperature, the wind and the humidity. */
-function WeatherTag({ frame, roof, weather, air, night }: { frame: Frame; roof: Roof; weather: HassEntity | undefined; air: Air | null; night: boolean }) {
-  const group = useRef<THREE.Group>(null)
-  // just over the roof, under the clouds
-  useFrame((_, dt) => {
-    if (group.current) group.current.position.y = approach(group.current.position.y, roof.current + 1.6, dt, 2)
-  })
-  const a = weather?.attributes ?? {}
-  const t = Number(a.temperature)
-  const bearing = Number(a.wind_bearing)
-  const speed = Number(a.wind_speed)
-  const unit = String(a.wind_speed_unit ?? '')
-  return (
-    <group ref={group} position={[frame.cx, roof.current + 1.6, frame.cz]}>
-    <Html center zIndexRange={[14, 0]} pointerEvents="none">
-      <span className="pointer-events-none flex select-none items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/80 py-1 pr-3 pl-1.5 font-medium text-[13px] text-foreground shadow-sm backdrop-blur">
-        {weather && <WeatherConditionIcon state={weather.state} nightTime={night} size={22} />}
-        {Number.isFinite(t) && <b className="font-semibold tabular-nums">{Math.round(t)}°</b>}
-        {Number.isFinite(bearing) && Number.isFinite(speed) && (
-          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-            {compassPoint(bearing)} {Math.round(speed)} {unit}
-          </span>
-        )}
-        {typeof a.humidity === 'number' && <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{Math.round(a.humidity)}%</span>}
-        {air && (
-          <span className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums" title={`Air quality: ${aqiBand(air.aqi).label}`}>
-            <i aria-hidden="true" className="size-2 rounded-full" style={{ background: aqiBand(air.aqi).color }} />
-            AQI {Math.round(air.aqi)}
-          </span>
-        )}
-      </span>
-    </Html>
-    </group>
   )
 }

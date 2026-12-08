@@ -1,8 +1,9 @@
-import { Box, Compass, LayoutGrid, SlidersHorizontal, Wind } from 'lucide-react'
+import { Box, Compass, LayoutGrid, Leaf, SlidersHorizontal, Wind } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { WeatherConditionIcon } from '../weather/icons'
 import { useSkyLayer } from '../sky/sky'
 import { useAirWidget } from '../sky/air'
+import { useSeasonLayer } from '../sky/season' // TRIAL: season
 import { useWeatherWidget } from '../weather/weather'
 
 /**
@@ -19,6 +20,9 @@ export function EasyAccessSettings() {
   const airCard = useAirWidget((s) => s.card)
   const airSky = useAirWidget((s) => s.sky)
   const setAir = useAirWidget((s) => s.set)
+  const seasonCard = useSeasonLayer((s) => s.card)
+  const seasonSky = useSeasonLayer((s) => s.sky)
+  const setSeason = useSeasonLayer((s) => s.set)
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
 
@@ -67,6 +71,8 @@ export function EasyAccessSettings() {
           <Section icon={<LayoutGrid aria-hidden="true" className="size-3.5" />} title="In Easy access" badge="2D">
             <Row icon={<WeatherConditionIcon state="partlycloudy" size={28} />} title="Weather card" hint="Today and the next days, above the rooms" label="Show the weather card" on={weatherOn} onChange={setWeatherOn} />
             <Row icon={<Wind aria-hidden="true" className="size-5 text-emerald-500" />} title="Air quality card" hint="The air outside, how good it is and what drives it" label="Show the air quality card" on={airCard} onChange={(card) => setAir({ card })} />
+            {/* TRIAL: season */}
+            <Row icon={<Leaf aria-hidden="true" className="size-5 text-orange-400" />} title="Season card" hint="The season, the days it has left, and the moon tonight" label="Show the season card" on={seasonCard} onChange={(card) => setSeason({ card })} />
           </Section>
           <hr className="my-2 border-border/60" />
           <Section icon={<Box aria-hidden="true" className="size-3.5" />} title="In the 3D view" badge="3D">
@@ -85,6 +91,15 @@ export function EasyAccessSettings() {
               label="Show the air quality in 3D"
               on={airSky}
               onChange={(sky) => setAir({ sky })}
+            />
+            {/* TRIAL: season */}
+            <Row
+              icon={<Leaf aria-hidden="true" className="size-5 text-orange-400" />}
+              title="Season"
+              hint="Leaves, petals, fireflies or frost round the home, by the season"
+              label="Show the season in 3D"
+              on={seasonSky}
+              onChange={(sky) => setSeason({ sky })}
             />
           </Section>
         </div>

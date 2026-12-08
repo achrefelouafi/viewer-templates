@@ -1,10 +1,12 @@
 import { Button } from '@pascal-app/viewer/ui'
-import { ChevronDown, MapPin, Search, X } from 'lucide-react'
+import { Bug, ChevronDown, MapPin, Search, X } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { EntityDetails } from '../controls/EntityDetails'
 import { EasyAccessSettings } from './EasyAccessSettings'
 import { AirCard } from './AirCard'
+import { SeasonCard } from './SeasonCard' // TRIAL: season
 import { WeatherCard } from './WeatherCard'
+import { setDebug, useWeatherPreview } from '../sky/WeatherPreview'
 import { stateActive, stateColorCss } from '../controls/stateColors'
 import {
   domainOf,
@@ -460,6 +462,7 @@ export function RoomGrid({
 
   const categories = useMemo(() => availableCategories(entities, areaOf), [entities, areaOf])
   const activeCategory: RoomCategory = categories.some((c) => c.id === category) ? category : 'all'
+  const debug = useWeatherPreview((s) => s.on)
 
   const groups = useMemo(
     () => groupByRoom(entities, areaOf, { query, category: activeCategory }),
@@ -574,12 +577,9 @@ export function RoomGrid({
               </button>
             </div>
 
-            {categories.length > 1 && (
-              <div
-                role="group"
-                aria-label="Filter by device type"
-                className="rooms-no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
-              >
+            <div className="rooms-no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
+              {categories.length > 1 && (
+              <div role="group" aria-label="Filter by device type" className="contents">
                 {categories.map((chip) => {
                   const pressed = activeCategory === chip.id
                   return (
@@ -599,7 +599,25 @@ export function RoomGrid({
                   )
                 })}
               </div>
-            )}
+              )}
+              {/* the debug mode (the weather preview), on its own, apart from the filters */}
+              <span aria-hidden="true" className={`mx-1 h-4 w-px shrink-0 bg-foreground/15 ${categories.length > 1 ? '' : 'hidden'}`} />
+              <button
+                type="button"
+                aria-pressed={debug}
+                aria-label="Debug: weather preview"
+                title="Weather preview, a debug mode for demos. Only on this page"
+                onClick={() => setDebug(!debug)}
+                className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 font-medium text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                  debug
+                    ? 'bg-amber-400 text-black shadow-sm'
+                    : 'border border-amber-400/40 bg-foreground/[0.04] text-amber-500 hover:bg-amber-400/15 dark:text-amber-400'
+                }`}
+              >
+                <Bug aria-hidden="true" className="size-3.5" />
+                Debug
+              </button>
+            </div>
           </div>
         </header>
 
@@ -629,9 +647,17 @@ export function RoomGrid({
             <>
               {/* the weather, from Home Assistant (the one a TV shows first), above the rooms */}
               {!query.trim() && activeCategory === 'all' && (
-                <div className="grid max-w-4xl items-start gap-x-4 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                  <WeatherCard entities={entities} formatters={formatters} selected={openEntityId} sheetId={sheetId} onOpen={openEntity} />
-                  <AirCard entities={entities} />
+                // on the rooms' own columns (1, 2, 3 or 4, the same gap), so every edge lines up with
+                // the cards below: the weather two columns wide, the air and the season one each,
+                // stacked in the third column when there are three; the cards in a row share one height
+                <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 [&_.rooms-card-in]:mb-0 [&_.rooms-card-in]:h-full">
+                  <div className="sm:col-span-2">
+                    <WeatherCard entities={entities} formatters={formatters} selected={openEntityId} sheetId={sheetId} onOpen={openEntity} />
+                  </div>
+                  <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2 lg:col-span-1 lg:grid-cols-1 2xl:contents">
+                    <AirCard entities={entities} />
+                    <SeasonCard />
+                  </div>
                 </div>
               )}
               {namedGroups.length > 0 && (

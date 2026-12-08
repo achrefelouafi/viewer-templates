@@ -6,7 +6,7 @@ import { SetupHelp } from '../weather/WeatherSetupHelp'
 /*
  * Easy access's air quality, a card of its own beside the weather: the band's colour and name, the
  * index on a scale of the bands, and what drives it, from the World Air Quality Index integration.
- * Turned off in Easy access's settings, nothing;
+ * The debug popup's air stands in while it is open. Turned off in Easy access's settings, nothing;
  * with no index in Home Assistant, a greyed card saying how to add one.
  */
 
@@ -30,7 +30,7 @@ export function AirCard({ entities }: { entities: HassEntities }) {
   return (
     <section
       aria-label={`Air quality: ${band.label.toLowerCase()}, index ${Math.round(air.aqi)}`}
-      className="rooms-card-in mb-4 grid gap-3 rounded-2xl border border-foreground/[0.07] bg-foreground/[0.035] p-4"
+      className="rooms-card-in mb-4 grid content-between gap-3 rounded-2xl border border-foreground/[0.07] bg-foreground/[0.035] p-4"
     >
       <div className="flex items-center gap-3">
         <span className="grid size-12 shrink-0 place-items-center rounded-full" style={{ background: `${band.color}22`, boxShadow: `inset 0 0 0 1px ${band.color}55` }}>
@@ -61,11 +61,18 @@ export function AirCard({ entities }: { entities: HassEntities }) {
 
 const CLIP = `${import.meta.env.BASE_URL}help/add-air-quality.mp4`
 const POSTER = `${import.meta.env.BASE_URL}help/add-air-quality.jpg`
+const TOKEN_URL = 'https://aqicn.org/data-platform/token/'
 const STEPS = [
-  'Get a free token at aqicn.org/data-platform/token: enter your email and name, and it is emailed to you. Free for personal use, no card.',
+  <>
+    Get a free token at{' '}
+    <a className="font-medium text-sky-400 underline underline-offset-2 hover:text-sky-300" href={TOKEN_URL} rel="noopener noreferrer" target="_blank">
+      aqicn.org/data-platform/token
+    </a>
+    : enter your email and name, and it is emailed to you. Free for personal use, no card.
+  </>,
   'In Home Assistant, open Settings, then Devices & services, and click Add integration.',
   'Search for World Air Quality Index (WAQI), paste your token and click Submit.',
-  'Pick your city or the nearest station. The air quality shows up here by itself.',
+  'Then add a station: open World Air Quality Index, click Add measuring station, pick Location, check your home on the map and click Submit, then Finish. The air quality shows up here by itself.',
 ]
 
 /** No air quality index in Home Assistant: a small greyed card, and the question mark that shows how to add one. */
@@ -86,8 +93,9 @@ function AirMissing() {
         title="Add the air quality in Home Assistant"
         clip={CLIP}
         poster={POSTER}
-        clipLabel="A free token from aqicn.org, then in Home Assistant: Settings, Devices & services, Add integration, World Air Quality Index (WAQI), paste the token, Submit"
+        clipLabel="A free token from aqicn.org, then in Home Assistant: Settings, Devices & services, Add integration, World Air Quality Index (WAQI), paste the token, Submit; then World Air Quality Index, Add measuring station, Location, Submit, Finish"
         steps={STEPS}
+        link={{ href: TOKEN_URL, label: 'Get your free token' }}
       />
     </div>
   )

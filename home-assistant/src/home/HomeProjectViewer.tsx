@@ -14,6 +14,7 @@ import { HomeLoader, useSplashFade } from './Splash'
 import { type HomeLayer, HomeOverlay, HomeScene, useHomeLayer } from './HomeLayer'
 import { useHass } from './hass/connection'
 import { RoomGrid } from './rooms/RoomGrid'
+import { WeatherPreviewPanel } from './sky/WeatherPreview'
 import { KeyShadowOnChange, LampLights } from './lighting'
 import { ExplorePanel, useSceneLevels } from './explore/ExplorePanel'
 import { RoomLabels } from './explore/RoomLabels'
@@ -298,6 +299,9 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
         <HelpGuide />
         <SettingsMenu />
       </div>
+
+      {/* the weather preview's panel (a debug mode, switched on in Easy access settings) */}
+      {home.connected && <WeatherPreviewPanel over={roomsOpen} />}
 
       {home.connected && roomsOpen && (
         <RoomGrid

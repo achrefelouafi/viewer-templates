@@ -1,5 +1,6 @@
-import { CircleHelp } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { CircleHelp, ExternalLink, X } from 'lucide-react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 /** The walkthrough (1080p, captured in Home Assistant) and its first frame, served from `public/help/`
     like the linking guide's recordings. */
@@ -28,103 +29,137 @@ export function WeatherSetupHelp({ align = 'left' }: { align?: 'left' | 'right' 
 }
 
 /**
- * A small question mark that shows how to add something in Home Assistant: a recording and a few
- * steps. It opens on hover or keyboard focus, and on a tap for touch screens; Escape or leaving closes it.
+ * A small question mark that shows how to add something in Home Assistant: a click opens a large popup
+ * over the page with the recording (with its controls, big enough to read Home Assistant's screens)
+ * and the steps beside it. Escape, the close button or a click outside closes it; focus returns to
+ * the question mark.
  */
-export function SetupHelp({ align = 'left', label, title, clip, poster, clipLabel, steps }: {
+export function SetupHelp({ label, title, clip, poster, clipLabel, steps, link }: {
+  /** Kept for callers; the popup is centred on the page. */
   align?: 'left' | 'right'
   label: string
   title: string
   clip: string
   poster: string
   clipLabel: string
-  steps: readonly string[]
+  /** The steps; one may hold a link (open it in a new tab). */
+  steps: readonly ReactNode[]
+  /** A page the user has to visit first (a sign-up, a token), as a button beside the steps. */
+  link?: { href: string; label: string }
 }) {
   const [open, setOpen] = useState(false)
-  const root = useRef<HTMLSpanElement>(null)
-  const id = useId()
-  const leave = useRef<number | undefined>(undefined)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const close = useRef<HTMLButtonElement>(null)
+  const titleId = useId()
 
   useEffect(() => {
     if (!open) return
+    close.current?.focus()
+    // Escape closes this popup only (stopped here, so Easy access behind it stays open)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
+        e.preventDefault()
         setOpen(false)
       }
     }
-    const onDown = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false)
-    }
     addEventListener('keydown', onKey, true)
-    addEventListener('pointerdown', onDown, true)
-    return () => {
-      removeEventListener('keydown', onKey, true)
-      removeEventListener('pointerdown', onDown, true)
-    }
+    return () => removeEventListener('keydown', onKey, true)
   }, [open])
 
-  // a short grace when the pointer leaves, so it can cross the gap into the popover
-  const show = () => {
-    clearTimeout(leave.current)
-    setOpen(true)
+  const shut = () => {
+    setOpen(false)
+    trigger.current?.focus()
   }
-  const hide = () => {
-    clearTimeout(leave.current)
-    leave.current = window.setTimeout(() => setOpen(false), 150)
-  }
-  useEffect(() => () => clearTimeout(leave.current), [])
 
   return (
-    <span className="relative inline-flex" onMouseEnter={show} onMouseLeave={hide} ref={root}>
+    <>
       <button
-        aria-controls={id}
         aria-expanded={open}
+        aria-haspopup="dialog"
         aria-label={label}
         className="grid size-7 place-items-center rounded-full border border-foreground/12 bg-foreground/[0.05] text-muted-foreground transition-colors hover:bg-foreground/[0.12] hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-        onBlur={(e) => {
-          if (!root.current?.contains(e.relatedTarget as Node)) setOpen(false)
-        }}
         onClick={(e) => {
           e.stopPropagation()
-          setOpen((o) => !o)
+          setOpen(true)
         }}
-        onFocus={show}
+        ref={trigger}
+        title={label}
         type="button"
       >
         <CircleHelp aria-hidden="true" className="size-3.5" />
       </button>
-      {open && (
-        <span
-          className={`absolute top-full z-50 mt-2 grid w-[min(28rem,calc(100vw-2.5rem))] gap-3 rounded-2xl border border-border/60 bg-background p-3 text-left text-foreground shadow-elevation-4 ${
-            align === 'right' ? 'right-0' : 'left-0'
-          }`}
-          id={id}
-          role="tooltip"
-        >
-          <b className="font-semibold text-sm">{title}</b>
-          <video
-            aria-label={clipLabel}
-            autoPlay
-            className="aspect-video w-full rounded-xl border border-foreground/10 bg-foreground/5 object-cover"
-            height={1080}
-            loop
-            muted
-            playsInline
-            poster={poster}
-            src={clip}
-            width={1920}
-          />
-          <ol className="grid gap-1.5 text-muted-foreground text-xs leading-relaxed">
-            {steps.map((step, i) => (
-              <li className="flex gap-1.5" key={step}>
-                <span className="font-mono text-foreground tabular-nums">{i + 1}.</span>
-                <span>{step}</span>
-              </li>
-            ))}
-          </ol>
-        </span>
-      )}
-    </span>
+      {open &&
+        createPortal(
+          // the backdrop: a click on it closes; the popup's own clicks stay inside
+          <div
+            className="fixed inset-0 z-[100] grid place-items-center bg-black/70 p-4 backdrop-blur-sm sm:p-8"
+            onPointerDown={(e) => {
+              if (e.target === e.currentTarget) shut()
+            }}
+          >
+            <div
+              aria-labelledby={titleId}
+              aria-modal="true"
+              className="grid max-h-full w-[min(80rem,100%)] gap-4 overflow-auto rounded-3xl border border-border/60 bg-background p-4 text-left text-foreground shadow-elevation-4 sm:p-5"
+              onPointerDown={(e) => e.stopPropagation()}
+              role="dialog"
+            >
+              <header className="flex items-center gap-3">
+                <CircleHelp aria-hidden="true" className="size-5 text-muted-foreground" />
+                <h2 className="flex-1 font-semibold text-base" id={titleId}>
+                  {title}
+                </h2>
+                <button
+                  aria-label="Close"
+                  className="grid size-9 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  onClick={shut}
+                  ref={close}
+                  type="button"
+                >
+                  <X aria-hidden="true" className="size-4" />
+                </button>
+              </header>
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_17rem] lg:items-start">
+                <video
+                  aria-label={clipLabel}
+                  autoPlay
+                  className="aspect-video w-full rounded-2xl border border-foreground/10 bg-black object-contain"
+                  controls
+                  height={1080}
+                  loop
+                  muted
+                  playsInline
+                  poster={poster}
+                  src={clip}
+                  width={1920}
+                />
+                <div className="grid gap-4">
+                {link && (
+                  <a
+                    className="flex items-center justify-center gap-2 rounded-full bg-sky-500 px-4 py-2.5 font-semibold text-sm text-white transition-colors hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-ring"
+                    href={link.href}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    {link.label}
+                    <ExternalLink aria-hidden="true" className="size-4" />
+                  </a>
+                )}
+                <ol className="grid gap-3 text-muted-foreground text-sm leading-relaxed">
+                  {steps.map((step, i) => (
+                    <li className="flex gap-2.5" key={i}>
+                      <span className="grid size-6 shrink-0 place-items-center rounded-full bg-sky-500 font-semibold text-white text-xs tabular-nums">{i + 1}</span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   )
 }
