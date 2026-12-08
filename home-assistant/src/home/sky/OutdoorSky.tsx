@@ -7,6 +7,7 @@ import type { Area, HassEntity } from '../entities'
 import { approach } from '../effects/common'
 import { N, type Node, pointCoord, pointQuad, quadPoints, shader } from '../tsl'
 import { WeatherConditionIcon } from '../weather/icons'
+import { type Air, aqiBand, aqiDensity } from './air'
 import { compassPoint, moonPhase, planDir, sunAt, sunPath, windMs } from './sky'
 import { useWeatherPreview } from './WeatherPreview'
 
@@ -93,7 +94,7 @@ function useRoofHeight(levels: () => THREE.Object3D[], fallback: number) {
   return roof
 }
 
-export function OutdoorSky({ areas, weather, sun, northRotation, location, levels }: {
+export function OutdoorSky({ areas, weather, sun, northRotation, location, levels, air = null, sky = true }: {
   areas: Area[]
   weather: HassEntity | undefined
   /** `sun.sun`: where the sun is now, when Home Assistant has it. */
@@ -104,6 +105,10 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
   location: { latitude: number; longitude: number } | null
   /** The floors' objects in the scene, to keep the clouds and the tag over the roof. */
   levels: () => THREE.Object3D[]
+  /** The air outside (World Air Quality Index), drawn as a haze in its band's colour; null for none. */
+  air?: Air | null
+  /** The sky itself (sun, moon, wind, clouds, compass, the weather on the tag); off, only the air shows. */
+  sky?: boolean
 }) {
   const dark = useDark()
   const minute = useMinute()
@@ -156,6 +161,8 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
   const up = now ? now.elevation > -1 : false
   return (
     <group key={dark ? 'dark' : 'light'}>
+      {sky && (
+        <>
       <Compass frame={frame} ink={ink} northRotation={northRotation} windFrom={wind?.from ?? null} />
       {path.length > 1 && <SunPath points={path.map((p) => ({ at: at(p.azimuth, p.elevation, frame.dome), past: p.past }))} ink={ink} />}
       {/* at night the moon rises opposite the sun, as high as the sun is low, in today's phase */}
@@ -173,10 +180,13 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
       {wind && <WindStreaks frame={frame} roof={roof} dir={planDir(wind.from + 180, northRotation)} ms={wind.ms} ink={ink} />}
       {weather && <Clouds frame={frame} roof={roof} dir={wind ? planDir(wind.from + 180, northRotation) : [1, 0]} ms={wind?.ms ?? 1} cover={cover} ink={ink} />}
       {weather && <Precipitation frame={frame} roof={roof} condition={weather.state} dir={wind ? planDir(wind.from + 180, northRotation) : [1, 0]} ms={wind?.ms ?? 0} ink={ink} />}
-      {weather && <WeatherTag frame={frame} roof={roof} weather={weather} night={!up} />}
       <Html position={at(0, 0, frame.ring + 1.1)} center zIndexRange={[14, 0]} pointerEvents="none">
         <span className="pointer-events-none select-none font-mono font-semibold text-[11px] text-foreground/70">N</span>
       </Html>
+        </>
+      )}
+      {air && <AirHaze frame={frame} roof={roof} aqi={air.aqi} dir={wind ? planDir(wind.from + 180, northRotation) : [1, 0]} ms={wind?.ms ?? 1} ink={ink} />}
+      {((sky && weather) || air) && <WeatherTag frame={frame} roof={roof} weather={sky ? weather : undefined} air={air} night={!up} />}
     </group>
   )
 }
@@ -677,16 +687,122 @@ function Compass({ frame, ink, northRotation, windFrom }: { frame: Frame; ink: I
   )
 }
 
+/* ---------------- the air ---------------- */
+
+const MOTES = 320
+
+/** The air outside as a haze in its band's colour (green when good, through yellow and orange to
+    purple): a soft drifting layer on the ground round the home, thicker the worse the air, and fine
+    motes hanging in it up to the roof, carried by the wind. Two meshes; motion in the shaders. */
+function AirHaze({ frame, roof, aqi, dir, ms, ink }: { frame: Frame; roof: Roof; aqi: number; dir: [number, number]; ms: number; ink: Ink }) {
+  const k = useRef(0)
+  const outer = frame.ring + 1.2
+  const additive = ink.blend === THREE.AdditiveBlending
+  const { ground, motes, gMat, mMat } = useMemo(() => {
+    const common = {
+      uColor: uniform(new THREE.Color('#22c55e')),
+      uCentre: uniform(new THREE.Vector3(frame.cx, 0, frame.cz)),
+      uBox: uniform(new THREE.Vector4(...frame.box)),
+      uWind: uniform(new THREE.Vector3()),
+      uDensity: uniform(0),
+      uT: uniform(0),
+    }
+    // how far a point (x, z) stands outside the home's footprint, metres
+    const outside = (x: Node, z: Node) =>
+      length(N.vec2(max(max(common.uBox.x.sub(x), x.sub(common.uBox.z)), 0), max(max(common.uBox.y.sub(z), z.sub(common.uBox.w)), 0)))
+
+    // the ground layer: one quad flat on the ground, a slow drifting pattern of thicker and thinner air
+    const groundMat = shader(
+      { ...common, uOuter: uniform(outer), uA: uniform(0) },
+      (u) => {
+        const p = uv().sub(0.5).mul(2).mul(u.uOuter)
+        const wx = u.uCentre.x.add(p.x)
+        const wz = u.uCentre.z.sub(p.y)
+        const q = N.vec2(wx, wz).sub(N.vec2(u.uWind.x, u.uWind.z).mul(u.uT.mul(0.12)))
+        const n = sin(q.x.mul(0.55).add(sin(q.y.mul(0.43).add(u.uT.mul(0.05))).mul(1.6)))
+          .add(sin(q.y.mul(0.71).add(sin(q.x.mul(0.37)).mul(1.3))))
+          .mul(0.25)
+          .add(0.5)
+        const fade = oneMinus(smoothstep(u.uOuter.mul(0.55), u.uOuter, length(p)))
+        const clear = smoothstep(0.2, 1.6, outside(wx, wz))
+        return { color: u.uColor, opacity: min(u.uDensity.mul(n.mul(0.6).add(0.4)).mul(fade).mul(clear).mul(u.uA).mul(0.5), 0.8) }
+      },
+      { transparent: true, depthWrite: false, blending: ink.blend },
+    )
+    const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(outer * 2, outer * 2), groundMat)
+    groundMesh.rotation.x = -Math.PI / 2
+    groundMesh.position.set(frame.cx, 0.05, frame.cz)
+    groundMesh.renderOrder = 9
+
+    // the motes: a point each, wrapping round a square over the home as the wind carries them
+    const seeds = new Float32Array(MOTES * 4)
+    for (let i = 0; i < MOTES; i++) seeds.set([hash01(i * 12.9898 + 0.7), hash01(i * 78.233 + 1.9), hash01(i * 37.719 + 3.1), hash01(i * 91.17 + 5.3)], i * 4)
+    const moteMat = shader(
+      { ...common, uR: uniform(frame.ring), uHigh: uniform(6), uSize: uniform(4), uA: uniform(0) },
+      (u) => {
+        const s = attribute('aSeed', 'vec4')
+        const drift = N.vec2(u.uWind.x, u.uWind.z).mul(u.uT.mul(0.18)).div(u.uR.mul(2))
+        const f = fract(N.vec2(s.x, s.y).add(drift)).mul(2).sub(1)
+        const wob = N.vec2(sin(u.uT.mul(0.4).add(s.z.mul(31))), cos(u.uT.mul(0.33).add(s.w.mul(27)))).mul(0.25)
+        const x = u.uCentre.x.add(f.x.mul(u.uR)).add(wob.x)
+        const z = u.uCentre.z.add(f.y.mul(u.uR)).add(wob.y)
+        // lower air is thicker: more of them near the ground
+        const y = pow(s.z, float(1.6)).mul(u.uHigh).add(0.15).add(sin(u.uT.mul(0.5).add(s.w.mul(40))).mul(0.2))
+        const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(x, y, z, 1)))
+        const vShow = varying(N.step(s.w, u.uDensity).mul(oneMinus(smoothstep(0.8, 1, length(f)))).mul(smoothstep(0.1, 0.6, outside(x, z))))
+        const vTw = varying(sin(u.uT.mul(1.3).add(s.x.mul(60))).mul(0.3).add(0.7))
+        const dot = oneMinus(smoothstep(0.15, 0.5, length(pointCoord())))
+        return { vertex: pointQuad(clip, u.uSize), color: u.uColor, opacity: dot.mul(vShow).mul(vTw).mul(u.uA) }
+      },
+      { transparent: true, depthWrite: false, blending: ink.blend },
+    )
+    const moteMesh = new THREE.Mesh(quadPoints(MOTES, { aSeed: new THREE.InstancedBufferAttribute(seeds, 4) }), moteMat)
+    moteMesh.frustumCulled = false
+    moteMesh.renderOrder = 8
+    return { ground: groundMesh, motes: moteMesh, gMat: groundMat, mMat: moteMat }
+  }, [frame, outer, ink])
+  useEffect(() => () => {
+    for (const m of [ground, motes]) {
+      m.geometry.dispose()
+      ;(m.material as THREE.Material).dispose()
+    }
+  }, [ground, motes])
+
+  const band = aqiBand(aqi)
+  // on the paper theme a deeper shade, as the rest of its ink, so a light haze still shows
+  const target = useMemo(() => (additive ? new THREE.Color(band.color) : new THREE.Color(band.color).multiplyScalar(0.7)), [band.color, additive])
+  useFrame((st, dt) => {
+    k.current = approach(k.current, 1, dt, 1)
+    // the two share their colour, density, time and wind; each has its own strength
+    const g = gMat.uniforms
+    const m = mMat.uniforms
+    g.uColor.value.lerp(target, Math.min(1, dt * 2))
+    g.uDensity.value = approach(g.uDensity.value as number, aqiDensity(aqi), dt, 1)
+    g.uT.value = st.clock.elapsedTime
+    g.uWind.value.set(dir[0] * Math.max(ms, 0.6), 0, dir[1] * Math.max(ms, 0.6))
+    g.uA.value = k.current * (additive ? 0.7 : 2.6)
+    m.uA.value = k.current * (additive ? 0.75 : 1)
+    m.uSize.value = additive ? 4 : 5
+    m.uHigh.value = approach(m.uHigh.value as number, roof.current + 1.5, dt, 2)
+  })
+  return (
+    <>
+      <primitive object={ground} />
+      <primitive object={motes} />
+    </>
+  )
+}
+
 /* ---------------- the weather tag ---------------- */
 
 /** The weather over the home, as a room tag: its icon, the temperature, the wind and the humidity. */
-function WeatherTag({ frame, roof, weather, night }: { frame: Frame; roof: Roof; weather: HassEntity; night: boolean }) {
+function WeatherTag({ frame, roof, weather, air, night }: { frame: Frame; roof: Roof; weather: HassEntity | undefined; air: Air | null; night: boolean }) {
   const group = useRef<THREE.Group>(null)
   // just over the roof, under the clouds
   useFrame((_, dt) => {
     if (group.current) group.current.position.y = approach(group.current.position.y, roof.current + 1.6, dt, 2)
   })
-  const a = weather.attributes
+  const a = weather?.attributes ?? {}
   const t = Number(a.temperature)
   const bearing = Number(a.wind_bearing)
   const speed = Number(a.wind_speed)
@@ -695,7 +811,7 @@ function WeatherTag({ frame, roof, weather, night }: { frame: Frame; roof: Roof;
     <group ref={group} position={[frame.cx, roof.current + 1.6, frame.cz]}>
     <Html center zIndexRange={[14, 0]} pointerEvents="none">
       <span className="pointer-events-none flex select-none items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/80 py-1 pr-3 pl-1.5 font-medium text-[13px] text-foreground shadow-sm backdrop-blur">
-        <WeatherConditionIcon state={weather.state} nightTime={night} size={22} />
+        {weather && <WeatherConditionIcon state={weather.state} nightTime={night} size={22} />}
         {Number.isFinite(t) && <b className="font-semibold tabular-nums">{Math.round(t)}°</b>}
         {Number.isFinite(bearing) && Number.isFinite(speed) && (
           <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -703,6 +819,12 @@ function WeatherTag({ frame, roof, weather, night }: { frame: Frame; roof: Roof;
           </span>
         )}
         {typeof a.humidity === 'number' && <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{Math.round(a.humidity)}%</span>}
+        {air && (
+          <span className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums" title={`Air quality: ${aqiBand(air.aqi).label}`}>
+            <i aria-hidden="true" className="size-2 rounded-full" style={{ background: aqiBand(air.aqi).color }} />
+            AQI {Math.round(air.aqi)}
+          </span>
+        )}
       </span>
     </Html>
     </group>

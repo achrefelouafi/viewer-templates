@@ -3,6 +3,7 @@ import type { HassEntities } from '../entities'
 import { nameOf } from '../entities'
 import { useHass } from '../hass/connection'
 import type { EntityFormatters } from '../hass/names'
+import { usePreviewEntities } from '../sky/WeatherPreview'
 import { WeatherConditionIcon } from '../weather/icons'
 import { defaultWeatherId, type ForecastItem, useTvWidgets, useWeatherForecasts, useWeatherWidget } from '../weather/weather'
 import { WeatherSetupHelp } from '../weather/WeatherSetupHelp'
@@ -22,13 +23,15 @@ function nextDays(items: ForecastItem[]): ForecastItem[] {
   return items.filter((i) => i.is_daytime !== false && (!i.datetime || new Date(i.datetime).getTime() >= start.getTime())).slice(0, 5)
 }
 
-export function WeatherCard({ entities, formatters, selected, sheetId, onOpen }: {
+export function WeatherCard({ entities: live, formatters, selected, sheetId, onOpen }: {
   entities: HassEntities
   formatters: EntityFormatters
   selected: string | null
   sheetId: string
   onOpen: (id: string, trigger: HTMLButtonElement) => void
 }) {
+  // the weather preview (debug) stands in here too while it is open
+  const entities = usePreviewEntities(live)
   const on = useWeatherWidget((s) => s.on)
   const widgets = useTvWidgets((s) => s.widgets)
   const place = useHass((s) => s.locationName)

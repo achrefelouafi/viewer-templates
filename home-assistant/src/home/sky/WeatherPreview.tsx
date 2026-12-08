@@ -5,6 +5,7 @@ import type { HassEntities, HassEntity } from '../entities'
 import { useHass } from '../hass/connection'
 import { WeatherConditionIcon } from '../weather/icons'
 import { defaultWeatherId } from '../weather/weather'
+import { aqiBand, pollutantName } from './air'
 import { compassPoint, moonPhase, sunAt } from './sky'
 
 /* Weather preview, a debug mode for showing the team every weather the home can show: it stands in
@@ -32,7 +33,7 @@ export const CONDITIONS: { state: string; label: string; cover: number; windMs: 
 ]
 
 type Preview = {
-  /** The debug switch: shows the panel and the stand-in weather. */
+  /** The debug switch: shows the panel and the stand-in weather and air. */
   on: boolean
   condition: string
   /** Hour of the day, 0–24, for the sun. */
@@ -45,6 +46,9 @@ type Preview = {
   tempC: number
   /** The moon's phase, 0 new … 0.5 full; starts at today's. */
   moon: number
+  /** The air outside, as an index 0–500 (US EPA), and the pollutant that drives it. */
+  aqi: number
+  pollutant: string
   playing: boolean
   set: (p: Partial<Omit<Preview, 'set' | 'pick'>>) => void
   /** A condition with its own sky and wind. */
@@ -62,6 +66,8 @@ export const useWeatherPreview = create<Preview>((set) => ({
   humidity: 45,
   tempC: 26,
   moon: moonPhase(now),
+  aqi: 42,
+  pollutant: 'pm25',
   playing: false,
   set: (p) => set(p),
   pick: (state) => {
@@ -84,13 +90,19 @@ const toUnit = (ms: number, unit: string) => {
   return u === 'mph' ? ms / 0.44704 : u === 'm/s' ? ms : u === 'kn' || u === 'kt' ? ms / 0.514444 : ms * 3.6
 }
 
+/** Opens or closes the debug popup; while it is open its weather and air stand in for the live ones. */
+export function setDebug(on: boolean) {
+  useWeatherPreview.getState().set(on ? { on } : { on, playing: false })
+}
+
 /** Home Assistant's entities with the preview standing in for the weather and the sun, while it is on. */
 export function usePreviewEntities(entities: HassEntities): HassEntities {
   const p = useWeatherPreview()
+  const active = p.on
   const unit = useHass((s) => s.temperatureUnit)
   const location = useHass((s) => s.location)
   return useMemo(() => {
-    if (!p.on) return entities
+    if (!active) return entities
     const id = defaultWeatherId(entities) ?? 'weather.preview'
     const real = entities[id]
     const windUnit = String(real?.attributes.wind_speed_unit ?? 'km/h')
@@ -123,8 +135,10 @@ export function usePreviewEntities(entities: HassEntities): HassEntities {
       attributes: { ...(realSun?.attributes ?? {}), azimuth: s.azimuth, elevation: s.elevation },
     } as HassEntity
     return { ...entities, [id]: weather, 'sun.sun': sun }
-  }, [entities, p.on, p.condition, p.hour, p.windMs, p.windFrom, p.cover, p.humidity, p.tempC, unit, location])
+  }, [entities, active, p.condition, p.hour, p.windMs, p.windFrom, p.cover, p.humidity, p.tempC, unit, location])
 }
+
+const POLLUTANT_KEYS = ['pm25', 'pm10', 'o3', 'no2', 'so2', 'co']
 
 /** Seconds each condition shows while playing every one in turn. */
 const PLAY_EACH = 4
@@ -137,8 +151,8 @@ export function moonName(f: number) {
 
 const fmtHour = (h: number) => `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`
 
-/** The preview's panel, over the plan's bottom left while the debug mode is on. */
-export function WeatherPreviewPanel() {
+/** The preview's panel, over the plan's bottom left while the debug mode is on; `over` lifts it above Easy access. */
+export function WeatherPreviewPanel({ over = false }: { over?: boolean }) {
   const p = useWeatherPreview()
   const unit = useHass((s) => s.temperatureUnit)
   const windUnit = useHass((s) => s.unitSystem.wind_speed) || 'km/h'
@@ -163,7 +177,9 @@ export function WeatherPreviewPanel() {
     <section
       aria-label="Weather preview"
       data-label-avoid
-      className="corner-smooth pointer-events-auto absolute bottom-[4.75rem] left-4 z-30 w-[min(21rem,calc(100%-2rem))] rounded-2xl border border-border/60 bg-background/95 p-3 text-foreground shadow-elevation-4 backdrop-blur-xl"
+      className={`corner-smooth pointer-events-auto bottom-[4.75rem] left-4 w-[min(21rem,calc(100%-2rem))] rounded-2xl border border-border/60 bg-background/95 p-3 text-foreground shadow-elevation-4 backdrop-blur-xl ${
+        over ? 'fixed z-[45]' : 'absolute z-30'
+      }`}
     >
       <header className="flex items-center gap-2">
         <Bug aria-hidden="true" className="size-4 text-amber-400" />
@@ -172,14 +188,13 @@ export function WeatherPreviewPanel() {
         <button
           aria-label="Close the weather preview and go back to the live weather"
           className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
-          onClick={() => p.set({ on: false, playing: false })}
+          onClick={() => setDebug(false)}
           type="button"
         >
           <X aria-hidden="true" className="size-3.5" />
         </button>
       </header>
       <p className="mt-1 text-muted-foreground text-xs">Only on this page; Home Assistant is not changed.</p>
-
       <div className="mt-3 grid grid-cols-5 gap-1" role="radiogroup" aria-label="Condition">
         {CONDITIONS.map((c) => (
           <button
@@ -212,6 +227,24 @@ export function WeatherPreviewPanel() {
         <Slider label="Cloud cover" value={p.cover} min={0} max={100} step={1} show={`${p.cover}%`} onChange={(v) => p.set({ cover: v })} />
         <Slider label="Moon" value={p.moon} min={0} max={0.99} step={0.01} show={moonName(p.moon)} onChange={(v) => p.set({ moon: v })} />
         <Slider label="Temperature" value={p.tempC} min={-20} max={40} step={1} show={`${temp}°`} onChange={(v) => p.set({ tempC: v })} />
+        <Slider label="Air quality" value={p.aqi} min={0} max={400} step={1} show={`${p.aqi} ${aqiBand(p.aqi).short}`} onChange={(v) => p.set({ aqi: v })} />
+        <div className="grid grid-cols-[5.5rem_1fr] items-center gap-2 text-xs">
+          <span className="text-muted-foreground">Mostly</span>
+          <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Main pollutant">
+            {POLLUTANT_KEYS.map((k) => (
+              <button
+                aria-checked={p.pollutant === k}
+                className={`rounded-full border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${p.pollutant === k ? 'border-foreground/60 bg-foreground/10' : 'border-border/60 text-muted-foreground hover:bg-foreground/[0.06]'}`}
+                key={k}
+                onClick={() => p.set({ pollutant: k })}
+                role="radio"
+                type="button"
+              >
+                {pollutantName(k)}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       <footer className="mt-3 flex gap-2">
@@ -225,7 +258,7 @@ export function WeatherPreviewPanel() {
         </button>
         <button
           className="flex h-8 items-center justify-center gap-1.5 rounded-full border border-border/60 px-3 font-medium text-xs transition-colors hover:bg-foreground/[0.06]"
-          onClick={() => p.set({ on: false, playing: false })}
+          onClick={() => setDebug(false)}
           type="button"
         >
           <RotateCcw aria-hidden="true" className="size-3.5" />

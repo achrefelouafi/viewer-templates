@@ -301,7 +301,7 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
       </div>
 
       {/* the weather preview's panel (a debug mode, switched on in Easy access settings) */}
-      {home.connected && !roomsOpen && <WeatherPreviewPanel />}
+      {home.connected && <WeatherPreviewPanel over={roomsOpen} />}
 
       {home.connected && roomsOpen && (
         <RoomGrid

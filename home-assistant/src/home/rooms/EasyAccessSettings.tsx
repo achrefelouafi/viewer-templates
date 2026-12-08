@@ -1,8 +1,8 @@
-import { Box, Bug, Compass, LayoutGrid, SlidersHorizontal } from 'lucide-react'
+import { Box, Compass, LayoutGrid, SlidersHorizontal, Wind } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { WeatherConditionIcon } from '../weather/icons'
 import { useSkyLayer } from '../sky/sky'
-import { useWeatherPreview } from '../sky/WeatherPreview'
+import { useAirWidget } from '../sky/air'
 import { useWeatherWidget } from '../weather/weather'
 
 /**
@@ -16,8 +16,9 @@ export function EasyAccessSettings() {
   const setWeatherOn = useWeatherWidget((s) => s.setOn)
   const skyOn = useSkyLayer((s) => s.on)
   const setSkyOn = useSkyLayer((s) => s.setOn)
-  const previewOn = useWeatherPreview((s) => s.on)
-  const setPreview = useWeatherPreview((s) => s.set)
+  const airCard = useAirWidget((s) => s.card)
+  const airSky = useAirWidget((s) => s.sky)
+  const setAir = useAirWidget((s) => s.set)
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
 
@@ -65,6 +66,7 @@ export function EasyAccessSettings() {
         >
           <Section icon={<LayoutGrid aria-hidden="true" className="size-3.5" />} title="In Easy access" badge="2D">
             <Row icon={<WeatherConditionIcon state="partlycloudy" size={28} />} title="Weather card" hint="Today and the next days, above the rooms" label="Show the weather card" on={weatherOn} onChange={setWeatherOn} />
+            <Row icon={<Wind aria-hidden="true" className="size-5 text-emerald-500" />} title="Air quality card" hint="The air outside, how good it is and what drives it" label="Show the air quality card" on={airCard} onChange={(card) => setAir({ card })} />
           </Section>
           <hr className="my-2 border-border/60" />
           <Section icon={<Box aria-hidden="true" className="size-3.5" />} title="In the 3D view" badge="3D">
@@ -77,16 +79,12 @@ export function EasyAccessSettings() {
               onChange={setSkyOn}
             />
             <Row
-              icon={<Bug aria-hidden="true" className="size-5 text-amber-400" />}
-              title="Weather preview"
-              hint="Debug: try every weather in 3D, for a demo. Only on this page"
-              label="Weather preview, debug mode"
-              on={previewOn}
-              onChange={(on) => {
-                setPreview({ on, playing: false })
-                // the preview shows in the sky, so it turns the sky on with it
-                if (on) setSkyOn(true)
-              }}
+              icon={<Wind aria-hidden="true" className="size-5 text-emerald-500" />}
+              title="Air quality"
+              hint="A haze round the home in the air's colour, thicker the worse it is"
+              label="Show the air quality in 3D"
+              on={airSky}
+              onChange={(sky) => setAir({ sky })}
             />
           </Section>
         </div>

@@ -7,6 +7,7 @@ import { useHass } from './hass/connection'
 import { HomeEffects, type PinRefs } from './HomeEffects'
 import { OutdoorSky } from './sky/OutdoorSky'
 import { usePreviewEntities } from './sky/WeatherPreview'
+import { useAir, useAirWidget } from './sky/air'
 import { useSkyLayer } from './sky/sky'
 import { defaultWeatherId } from './weather/weather'
 import { HomeAssistantLogo } from './HomeAssistantLogo'
@@ -301,6 +302,8 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   // the weather preview (a debug mode) stands in for the weather and the sun while it is on
   const entities = usePreviewEntities(home.entities)
   const weatherId = home.connected ? defaultWeatherId(entities) : null
+  const air = useAir(entities)
+  const airOn = useAirWidget((s) => s.sky)
   // the floors shown, for the sky to find the roof: with a floor picked, it and those under it (the
   // floors above step aside, out of the way, and must not lift the clouds); else every floor
   const pickedLevel = useViewer((s) => s.selection.levelId)
@@ -321,8 +324,8 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
     <>
       <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
       {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={entities} layer={layer} temperatureUnit={temperatureUnit} levelOf={home.source.objectFor} precipitation={!skyOn} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
-      {home.connected && skyOn && home.areas.length > 0 && (
-        <OutdoorSky areas={home.areas} weather={weatherId ? entities[weatherId] : undefined} sun={entities['sun.sun']} northRotation={northRotation} location={location} levels={levels} />
+      {home.connected && (skyOn || (airOn && air)) && home.areas.length > 0 && (
+        <OutdoorSky areas={home.areas} weather={weatherId ? entities[weatherId] : undefined} sun={entities['sun.sun']} northRotation={northRotation} location={location} levels={levels} air={airOn ? air : null} sky={skyOn} />
       )}
       {home.connected && home.planTvs.map((tv) => <PlanTvWeather key={tv.id} tv={tv} entities={entities} />)}
     </>
