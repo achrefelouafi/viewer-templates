@@ -698,7 +698,17 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
   const sel = selected ? entities[selected] : undefined
   const active = devices.filter((d) => entities[d.entityId] && toggles(entities[d.entityId]!) && isOn(entities[d.entityId]))
   const switchable = devices.filter((d) => entities[d.entityId] && toggles(entities[d.entityId]!))
-  const layers = (Object.keys(FIELDS) as FieldKind[]).filter((k) => Object.values(entities).some((e) => fieldOf(e) === k))
+  const roomsWithDevices = areas
+    .map((area) => ({ area, here: devices.filter((d) => d.anchor.area === area.id).map((d) => entities[d.entityId]).filter((e): e is HassEntity => !!e) }))
+    .filter(({ here }) => here.length > 0)
+  // the floor colours a room only from a sensor linked in it, so offer only what such a sensor can show
+  const placedSensors = roomsWithDevices.flatMap(({ here }) => here).filter((e) => domainOf(e.entity_id) === 'sensor' && Number.isFinite(Number(e.state)))
+  const layers = (Object.keys(FIELDS) as FieldKind[]).filter((k) => placedSensors.some((e) => fieldOf(e) === k))
+  // a picked layer whose sensor went away (unlinked, unavailable) turns the floor back to nothing
+  const layerGone = layer != null && !layers.includes(layer)
+  useEffect(() => {
+    if (layerGone) onLayer(null)
+  }, [layerGone, onLayer])
   const lastGroup = useRef<string | null>(null)
   const [menu, setMenu] = useState<{ ids: string[]; x: number; y: number } | null>(null)
 
@@ -806,12 +816,16 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
         </header>
         {/* only what is linked to the plan, by room: a device is linked by clicking its furniture */}
         <div className="ui-scroll overflow-y-auto py-1">
-          {areas.map((area) => (
+          {/* rooms with nothing linked in them are left out */}
+          {roomsWithDevices.map(({ area, here }) => (
             <section key={area.id} aria-label={area.name}>
               <h3 className="px-4 pt-2 pb-1 font-medium text-muted-foreground text-xs">{area.name}</h3>
-              {devices.filter((d) => d.anchor.area === area.id).map((d) => entities[d.entityId] && row(entities[d.entityId]!))}
+              {here.map((e) => row(e))}
             </section>
           ))}
+          {roomsWithDevices.length === 0 && (
+            <p className="m-0 px-4 py-3 text-muted-foreground text-xs leading-relaxed">No devices linked yet. Click a piece of furniture in the 3D view to link a device to it.</p>
+          )}
         </div>
         {layers.length > 0 && (
           <footer className="border-border/60 border-t px-3 py-3">
