@@ -837,7 +837,7 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
 
       {/* the selected device's card */}
       {sel && (
-        <section key={sel.entity_id} aria-label={`${nameOf(sel)} controls`} data-label-avoid className="ui-scroll pointer-events-auto absolute top-[var(--card-top,1rem)] right-[var(--card-right,1rem)] flex max-h-[calc(100%-var(--card-top,1rem)-var(--card-bottom,5rem))] w-80 flex-col gap-4 overflow-y-auto rounded-2xl border border-border/60 bg-background/90 p-4 shadow-lg backdrop-blur">
+        <section key={sel.entity_id} aria-label={`${nameOf(sel)} controls`} data-label-avoid className="ui-scroll pointer-events-auto absolute top-[var(--card-top,1rem)] right-[var(--card-right,1rem)] z-30 flex max-h-[calc(100%-var(--card-top,1rem)-var(--card-bottom,5rem))] w-80 flex-col gap-4 overflow-y-auto rounded-2xl border border-border/60 bg-background/90 p-4 shadow-lg backdrop-blur">
           <header className="flex items-center gap-3">
             <button type="button" onClick={() => onSelect(null)} aria-label="Back to all devices" className="grid size-8 place-items-center rounded-full hover:bg-foreground/5">
               <Svg><path d="m15 18-6-6 6-6" /></Svg>

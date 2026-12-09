@@ -54,7 +54,26 @@ type MediaActionDropdownProps = {
 
 function MediaActionDropdown({ icon, label, value, options, onSelect }: MediaActionDropdownProps) {
   const [open, setOpen] = useState(false)
+  // which way the menu opens: toward the side of the card that has room for it, so a button
+  // near the card's left edge doesn't hang the menu out of the card (clipped, over the volume row).
+  // Solid, not glass (no backdrop-blur): it opens over other buttons, which must not show through.
+  const [place, setPlace] = useState<{ x: 'left' | 'right'; y: 'up' | 'down' }>({ x: 'right', y: 'up' })
   const containerRef = useRef<HTMLDivElement>(null)
+
+  const toggleOpen = () => {
+    const el = containerRef.current
+    if (!open && el) {
+      const btn = el.getBoundingClientRect()
+      const card = (el.closest('section, .ui-scroll') ?? document.body).getBoundingClientRect()
+      const menuW = 176 // min-w-44
+      const menuH = Math.min(208, options.length * 34 + 10) // max-h-52, about one row per option
+      setPlace({
+        x: btn.right - menuW >= card.left + 8 ? 'right' : 'left',
+        y: btn.top - menuH - 6 >= card.top ? 'up' : 'down',
+      })
+    }
+    setOpen((v) => !v)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -85,7 +104,7 @@ function MediaActionDropdown({ icon, label, value, options, onSelect }: MediaAct
         title={label}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleOpen}
         className="grid size-10 cursor-pointer place-items-center rounded-full bg-foreground/8 text-foreground transition-colors hover:bg-foreground/15 focus-visible:outline-2 focus-visible:outline-ring"
       >
         <MdiIcon path={icon} size={20} />
@@ -94,7 +113,7 @@ function MediaActionDropdown({ icon, label, value, options, onSelect }: MediaAct
         <div
           role="listbox"
           aria-label={label}
-          className="ui-scroll absolute right-0 bottom-[calc(100%+6px)] z-30 max-h-52 min-w-44 overflow-y-auto rounded-xl border border-border bg-background/95 p-1 shadow-lg backdrop-blur"
+          className={`ui-scroll absolute ${place.x === 'right' ? 'right-0' : 'left-0'} ${place.y === 'up' ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]'} z-30 max-h-52 min-w-44 overflow-y-auto rounded-xl border border-border bg-background p-1 shadow-lg`}
         >
           {options.map((opt) => {
             const selected = opt.value === value
