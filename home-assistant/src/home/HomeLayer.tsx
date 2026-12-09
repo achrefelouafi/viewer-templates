@@ -297,6 +297,7 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   room?: string | null
 }) {
   const temperatureUnit = useHass((s) => s.temperatureUnit)
+  const location = useHass((s) => s.location)
   const skyOn = useSkyLayer((s) => s.on)
   // the weather preview (a debug mode) stands in for the weather and the sun while it is on
   const entities = usePreviewEntities(home.entities)
@@ -324,7 +325,7 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
       <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
       {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={entities} layer={layer} temperatureUnit={temperatureUnit} levelOf={home.source.objectFor} precipitation={!skyOn} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
       {home.connected && (skyOn || (airOn && air)) && home.areas.length > 0 && (
-        <OutdoorSky areas={home.areas} weather={weatherId ? entities[weatherId] : undefined} northRotation={northRotation} levels={levels} air={airOn ? air : null} sky={skyOn} />
+        <OutdoorSky areas={home.areas} weather={weatherId ? entities[weatherId] : undefined} sun={entities['sun.sun']} northRotation={northRotation} location={location} levels={levels} air={airOn ? air : null} sky={skyOn} />
       )}
       {home.connected && home.planTvs.map((tv) => <PlanTvWeather key={tv.id} tv={tv} entities={entities} />)}
     </>
