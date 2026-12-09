@@ -26,10 +26,18 @@ export function weatherEntityIds(entities: HassEntities): string[] {
   return Object.keys(entities).filter((id) => id.startsWith('weather.')).sort()
 }
 
-/** The weather a TV shows unless the visitor picks another: the home's forecast, else the first. */
+/** Whether a weather entity is giving weather: its integration is loaded and answering. A Met.no
+    that can't be reached, or an integration that failed to set up, leaves it unavailable or unknown. */
+export function weatherWorks(entity: HassEntity | undefined): entity is HassEntity {
+  return !!entity && entity.state !== 'unavailable' && entity.state !== 'unknown'
+}
+
+/** The weather a TV shows unless the visitor picks another: the home's forecast, else the first,
+    preferring one that works over one that doesn't. */
 export function defaultWeatherId(entities: HassEntities): string | null {
   const ids = weatherEntityIds(entities)
-  return ids.includes(PREFERRED_WEATHER) ? PREFERRED_WEATHER : (ids[0] ?? null)
+  const pick = (list: string[]) => (list.includes(PREFERRED_WEATHER) ? PREFERRED_WEATHER : (list[0] ?? null))
+  return pick(ids.filter((id) => weatherWorks(entities[id]))) ?? pick(ids)
 }
 
 /** Whether an entity is a TV (a media player Home Assistant calls one). */

@@ -13,17 +13,24 @@ const STEPS = [
   'Check the location on the map and click Submit. The weather shows up here by itself.',
 ]
 
-/** How to add the weather in Home Assistant. */
-export function WeatherSetupHelp({ align = 'left' }: { align?: 'left' | 'right' }) {
+/** When Home Assistant has a weather entity but it isn't answering. */
+const FIX_STEPS = [
+  'In Home Assistant, open Settings, then Devices & services.',
+  'Find your weather integration, such as Meteorologisk institutt (Met.no). If it shows an error, open its menu and click Reload.',
+  'If it still fails, delete it and add it again: Add integration, search for Meteorologisk institutt (Met.no), check the location and click Submit.',
+]
+
+/** How to add the weather in Home Assistant, or, with `broken`, how to get a weather that stopped answering going again. */
+export function WeatherSetupHelp({ align = 'left', broken = false }: { align?: 'left' | 'right'; broken?: boolean }) {
   return (
     <SetupHelp
       align={align}
-      label="How to add the weather in Home Assistant"
-      title="Add the weather in Home Assistant"
+      label={broken ? 'How to fix the weather in Home Assistant' : 'How to add the weather in Home Assistant'}
+      title={broken ? 'Get the weather working in Home Assistant' : 'Add the weather in Home Assistant'}
       clip={CLIP}
       poster={POSTER}
       clipLabel="Home Assistant: Settings, Devices & services, Add integration, Meteorologisk institutt (Met.no), then its location"
-      steps={STEPS}
+      steps={broken ? FIX_STEPS : STEPS}
     />
   )
 }
