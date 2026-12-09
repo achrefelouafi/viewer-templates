@@ -1,6 +1,6 @@
 import { type AnyNodeId, initSpatialGridSync, operateItem, sceneRegistry, toggleDoorOpenState, toggleWindowOpenState, useInteractive, useScene } from '@pascal-app/core'
 import { InteractiveSystem, SceneEnvironment, useViewer, Viewer } from '@pascal-app/viewer'
-import { frameViewerNode, selectViewerLevel, useViewerFloorDisplay, type ViewerSource } from '@pascal-app/viewer/ui'
+import { frameViewerNode, selectViewerLevel, SkyControl, useViewerFloorDisplay, type ViewerSource } from '@pascal-app/viewer/ui'
 import { useThree } from '@react-three/fiber'
 import { LayoutGrid, Tag, X } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -22,6 +22,7 @@ import { useIsCompact } from './explore/useIsCompact'
 import { insideOutline, roomOf } from './sketch/roomInk'
 import { readStore, updateStore } from './storage'
 import { playPick, useUiSounds } from './sound'
+import { BlackSky } from './sketch/BlackSky'
 import { HelpGuide } from './sketch/HelpGuide'
 import { SettingsMenu, ThemeSwitch } from './sketch/SettingsMenu'
 
@@ -242,10 +243,11 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
 
   return (
     <>
-      {/* as the guided tour: no daylight sky, so its Noir or paper theme and light rig show */}
-      <Viewer daylight={false} defaultRender={{ shading: 'rendered' }} onSceneReadyChange={onSceneReady} renderContext="viewer" sceneReadyKey={sceneKey} selectionManager="custom" useBvh={false}>
+      {/* lit as the editor's viewer lights it (Pascal's daylight), behind the plan's own dark or paper backdrop (`BlackSky`) */}
+      <Viewer defaultRender={{ shading: 'rendered' }} onSceneReadyChange={onSceneReady} renderContext="viewer" sceneReadyKey={sceneKey} selectionManager="custom" useBvh={false}>
         <SceneEnvironment />
-        {/* a few lights for the linked lamps that are on, in place of Pascal's pool; the key's shadow on change only */}
+        <BlackSky />
+        {/* the linked lamps as Home Assistant switches them (lit by Pascal's daylight rooms, a few lights for coloured bulbs); the key's shadow on change only */}
         <LampLights keep={home.kept} />
         <KeyShadowOnChange />
         <CameraRig device={device} group={group} home={view} />
@@ -278,6 +280,9 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
             <span className="max-w-40 truncate">Deselect {roomName}</span>
           </button>
         )}
+        {/* Pascal's own sky control, as the editor's viewer has it: the time of day (presets or the
+            sun's clock), the live sky and the cloud cover; set in this row rather than in a corner */}
+        <SkyControl className="relative rounded-full" height={40} style={{ bottom: 'auto' }} />
         {home.connected && (
           <button
             aria-expanded={roomsOpen}
