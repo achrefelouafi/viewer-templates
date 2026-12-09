@@ -1,5 +1,5 @@
 import { type AnyNodeId, sceneRegistry, useInteractive } from '@pascal-app/core'
-import { isDaylightAtmosphere, useItemLightPool, useSceneAtmosphere } from '@pascal-app/viewer'
+import { useItemLightPool } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import * as THREE from 'three'
@@ -96,39 +96,12 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
   const scene = useThree((s) => s.scene)
   const keepRef = useRef(keep)
   keepRef.current = keep
-  // Under Pascal's daylight the catalog lamps are lit as the editor's viewer lights them: its pool
-  // hands them to the daylight rooms (no point lights; room glow, window spill, lit shades), and
-  // Home Assistant still switches them. Only what that cannot show keeps a slot here.
-  const daylight = isDaylightAtmosphere(useSceneAtmosphere())
-  const daylightRef = useRef(daylight)
-  daylightRef.current = daylight
 
-  // Without daylight, Pascal's own pool stands down on this canvas, as it does where a bake owns the lights
+  // Pascal's own pool stands down on this canvas, as it does where a bake owns the lights
   useLayoutEffect(() => {
-    if (daylight) return
     useItemLightPool.getState().setBakedCanvas(scene, true)
     return () => useItemLightPool.getState().setBakedCanvas(scene, false)
-  }, [scene, daylight])
-
-  // ...and a linked lamp whose bulb reports a colour (a Hue bulb set to green) leaves Pascal's rooms,
-  // which light it in the model's white: its colour shines from a slot here instead
-  useEffect(() => {
-    if (!daylight) return
-    const wrap = () => {
-      const pool = useItemLightPool.getState()
-      for (const reg of pool.registrations.values()) {
-        if ((reg as Registration & { [WRAPPED]?: true })[WRAPPED]) continue
-        const nodeId = reg.nodeId
-        pool.register({
-          ...reg,
-          [WRAPPED]: true,
-          isEligible: () => !colouredNodes().has(nodeId) && reg.isEligible(),
-        } as Registration)
-      }
-    }
-    wrap()
-    return useItemLightPool.subscribe(wrap)
-  }, [daylight])
+  }, [scene])
 
   // Lamps start off and stay off: the viewer turns them all on with a dark theme. A linked lamp
   // follows its device again at once (PascalItemSync puts its controls back).
@@ -186,17 +159,6 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
     // a linked lamp's catalog bulb shines in its light's colour (a Hue bulb set to red), not the model's warm white
     const colourOf = new Map<string, THREE.ColorRepresentation>()
     for (const source of ownLamps.values()) if (source.nodeId && source.reportsColour?.()) colourOf.set(source.nodeId, source.color)
-    if (daylightRef.current) {
-      // Pascal's rooms light the catalog lamps; here only a light with no catalog lamp of its own,
-      // or one whose colour is the device's
-      const catalog = new Set<string>()
-      for (const reg of useItemLightPool.getState().registrations.values()) catalog.add(reg.nodeId)
-      for (const source of ownLamps.values()) {
-        const coloured = source.reportsColour?.() ?? false
-        if (!source.nodeId || !catalog.has(source.nodeId) || coloured) add(source, coloured)
-      }
-      return lit
-    }
     for (const reg of useItemLightPool.getState().registrations.values()) {
       if (!keepRef.current.has(reg.nodeId) || !reg.isEligible()) continue
       if (!shown(sceneRegistry.nodes.get(reg.nodeId as AnyNodeId))) continue
@@ -268,14 +230,6 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
 }
 
 type Registration = ReturnType<typeof useItemLightPool.getState>['registrations'] extends Map<string, infer R> ? R : never
-/** Marks a catalog lamp's registration once it follows `colouredNodes`. */
-const WRAPPED = Symbol('home-lamp')
-/** The Pascal lamps whose linked Home Assistant light reports its colour. */
-function colouredNodes(): Set<string> {
-  const out = new Set<string>()
-  for (const source of ownLamps.values()) if (source.nodeId && source.reportsColour?.()) out.add(source.nodeId)
-  return out
-}
 const catalogLamps = new WeakMap<Registration, LampSource>()
 /** A Pascal catalog lamp as the pool reads it (a spot shines as a point light). */
 function catalogLamp(reg: Registration): LampSource {

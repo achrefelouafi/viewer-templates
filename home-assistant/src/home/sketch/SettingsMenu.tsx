@@ -33,7 +33,6 @@ export function SettingsMenu({ className = '' }: { className?: string }) {
   // Pascal's own quality tiers, as the immersive viewer offers them: Auto follows the device
   const quality = useViewer((s) => s.renderQuality)
   const qualityChoice = useViewer((s) => s.renderQualityChoice)
-  const shadows = useViewer((s) => s.shadows)
   const root = useRef<HTMLDivElement>(null)
 
   // a click elsewhere or Escape closes the panel
@@ -77,11 +76,6 @@ export function SettingsMenu({ className = '' }: { className?: string }) {
             {QUALITIES.map((q) => (
               <Option active={qualityChoice === q.id} key={q.id} label={q.label} onClick={() => useViewer.getState().setRenderQuality(q.id)} />
             ))}
-          </Choice>
-          {/* the time of day and cloud cover are Pascal's own sky control (`SkyControl`, beside the devices panel) */}
-          <Choice label="Shadows">
-            <Option active={shadows} label="On" onClick={() => useViewer.getState().setShadows(true)} />
-            <Option active={!shadows} label="Off" onClick={() => useViewer.getState().setShadows(false)} />
           </Choice>
           <Choice label="Sounds">
             <Option active={sounds} icon={<Volume2 className="h-3.5 w-3.5" />} label="On" onClick={() => setSounds(true)} />
