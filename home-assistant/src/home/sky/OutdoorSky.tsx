@@ -1,4 +1,6 @@
 import { Html } from '@react-three/drei'
+import { useScene } from '@pascal-app/core'
+import { presetInstant, resolveLocation, solarClockInstant, solarPosition, useViewer } from '@pascal-app/viewer'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -7,7 +9,7 @@ import type { Area, HassEntity } from '../entities'
 import { approach } from '../effects/common'
 import { N, type Node, pointCoord, pointQuad, quadPoints, shader } from '../tsl'
 import { type Air, aqiBand, aqiDensity } from './air'
-import { moonPhase, planDir, sunAt, sunPath, windMs } from './sky'
+import { moonPhase, planDir, windMs } from './sky'
 import { SeasonDrift } from './season' // TRIAL: season and moon
 import { useWeatherPreview } from './WeatherPreview'
 
@@ -17,7 +19,8 @@ const {
 } = N
 
 /* The sky round the home, as symbols in the plan's own ink rather than a change of lighting: a sun
-   disc where the sun really stands, with the dotted path it takes today; wind as streaks running the
+   disc where Pascal's lighting puts the sun, with the dotted path it takes that day (the moon where
+   its moonlight comes from); wind as streaks running the
    way it blows, as fast as it blows; clouds drifting with it, as many as the sky has; a compass ring
    on the ground (north, the wind's quarter); and a weather tag over the home.
 
@@ -62,6 +65,35 @@ function useMinute() {
   return m
 }
 
+/** The moment and the place Pascal's lighting is set to, worked out as its daylight atmosphere does:
+    the live clock, an exact time on the sun's clock, or a preset; at the site's own point, else the
+    device's, else a guess. The sun, its path and the moon are drawn for this, so they always stand
+    where the light in the rooms comes from. */
+function usePascalSun(): { when: Date; lat: number; lng: number } {
+  const timeOfDay = useViewer((s) => s.timeOfDay)
+  const minutes = useViewer((s) => s.timeOfDayMinutes)
+  const live = useViewer((s) => s.skyLive)
+  const device = useViewer((s) => s.deviceLocation)
+  const site = useScene((state) => {
+    for (const id of state.rootNodeIds) {
+      const node = state.nodes[id]
+      if (node?.type === 'site') return node
+    }
+    return undefined
+  })
+  const minute = useMinute()
+  return useMemo(() => {
+    const { location } = resolveLocation(site, device)
+    const today = new Date(minute * 60_000)
+    const when = live
+      ? today
+      : minutes !== null
+        ? solarClockInstant(today, location.lng, minutes)
+        : presetInstant(today, location.lat, location.lng, timeOfDay)
+    return { when, lat: location.lat, lng: location.lng }
+  }, [site, device, live, minutes, timeOfDay, minute])
+}
+
 /** −π..π: an angle brought round to the nearest turn. */
 const wrap = (x: Node) => x.sub(floor(x.add(Math.PI).div(TAU)).mul(TAU))
 
@@ -94,15 +126,11 @@ function useRoofHeight(levels: () => THREE.Object3D[], fallback: number) {
   return roof
 }
 
-export function OutdoorSky({ areas, weather, sun, northRotation, location, levels, air = null, sky = true }: {
+export function OutdoorSky({ areas, weather, northRotation, levels, air = null, sky = true }: {
   areas: Area[]
   weather: HassEntity | undefined
-  /** `sun.sun`: where the sun is now, when Home Assistant has it. */
-  sun: HassEntity | undefined
   /** True north's turn from plan −z (radians, clockwise), from Pascal's site. */
   northRotation: number
-  /** The home's latitude and longitude, for today's path; without it, only the sun itself shows. */
-  location: { latitude: number; longitude: number } | null
   /** The floors' objects in the scene, to keep the clouds and the tag over the roof. */
   levels: () => THREE.Object3D[]
   /** The air outside (World Air Quality Index), drawn as a haze in its band's colour; null for none. */
@@ -111,11 +139,11 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
   sky?: boolean
 }) {
   const dark = useDark()
-  const minute = useMinute()
+  const pascal = usePascalSun()
   const roof = useRoofHeight(levels, 6)
   // the weather preview (debug) may set the moon's phase; otherwise it is today's
   const previewMoon = useWeatherPreview((s) => (s.on ? s.moon : null))
-  const phase = previewMoon ?? moonPhase(new Date(minute * 60_000))
+  const phase = previewMoon ?? moonPhase(pascal.when)
   const ink = palette(dark)
 
   // the home's footprint: the centre everything turns round, and how far out the sky sits
@@ -130,13 +158,19 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
     return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, span, ring, dome: ring * 1.25, top: ring * 0.5, clouds: ring * 0.6 + 4, box: [x0, z0, x1, z1] as [number, number, number, number] }
   }, [areas])
 
-  // the sun now: Home Assistant's own numbers when it has them, else worked out here
-  const now = useMemo(() => {
-    const a = sun?.attributes
-    if (typeof a?.azimuth === 'number' && typeof a?.elevation === 'number') return { azimuth: a.azimuth, elevation: a.elevation }
-    return location ? sunAt(new Date(minute * 60_000), location.latitude, location.longitude) : null
-  }, [sun, location, minute])
-  const path = useMemo(() => (location ? sunPath(new Date(minute * 60_000), location.latitude, location.longitude) : []), [location, minute])
+  // the sun where Pascal's lighting has it (its own ephemeris, time and place), and that day's path
+  // from the site's midnight, every 10 minutes while it is up
+  const now = useMemo(() => solarPosition(pascal.when, pascal.lat, pascal.lng), [pascal])
+  const path = useMemo(() => {
+    const start = solarClockInstant(pascal.when, pascal.lng, 0).getTime()
+    const out: { azimuth: number; elevation: number; past: boolean }[] = []
+    for (let m = 0; m < 24 * 60; m += 10) {
+      const t = start + m * 60_000
+      const p = solarPosition(new Date(t), pascal.lat, pascal.lng)
+      if (p.elevation > -0.5) out.push({ ...p, past: t < pascal.when.getTime() })
+    }
+    return out
+  }, [pascal])
 
   // the wind: where it blows from (true), and how hard
   const wind = useMemo(() => {
@@ -165,10 +199,10 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
         <>
       <Compass frame={frame} ink={ink} northRotation={northRotation} windFrom={wind?.from ?? null} />
       {path.length > 1 && <SunPath points={path.map((p) => ({ at: at(p.azimuth, p.elevation, frame.dome), past: p.past }))} ink={ink} />}
-      {/* at night the moon rises opposite the sun, as high as the sun is low, in today's phase */}
+      {/* at night the moon stands where Pascal puts its moonlight: opposite the sun, at least ~30° up */}
       {now && (
         <MoonDisc
-          at={at(now.azimuth + 180, Math.min(60, Math.max(14, -now.elevation)), frame.dome)}
+          at={at(now.azimuth + 180, moonElevation(now.elevation), frame.dome)}
           size={frame.dome * 0.07}
           phase={phase}
           visible={now.elevation < -1}
@@ -194,6 +228,13 @@ export function OutdoorSky({ areas, weather, sun, northRotation, location, level
 type Ink = ReturnType<typeof palette>
 type Roof = { current: number }
 type Frame = { cx: number; cz: number; span: number; ring: number; dome: number; top: number; clouds: number; /** The home's footprint (x0, z0, x1, z1). */ box: [number, number, number, number] }
+
+/** The moon's height (degrees) as Pascal aims its night key: the sun's direction mirrored, lifted to
+    at least half the way up (y ≥ 0.5 before normalising). */
+function moonElevation(sunElevation: number): number {
+  const e = (sunElevation * Math.PI) / 180
+  return (Math.atan2(Math.max(0.5, Math.abs(Math.sin(e))), Math.cos(e)) * 180) / Math.PI
+}
 
 /* ---------------- the sun ---------------- */
 

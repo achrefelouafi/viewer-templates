@@ -31,19 +31,6 @@ export function sunAt(when: Date, latitude: number, longitude: number): { azimut
   return { azimuth: ((azimuth / RAD) % 360 + 360) % 360, elevation: elevation / RAD }
 }
 
-/** Today's path of the sun while it is up (every 10 minutes), each point marked past or still to come. */
-export function sunPath(now: Date, latitude: number, longitude: number): { azimuth: number; elevation: number; past: boolean }[] {
-  const day = new Date(now)
-  day.setHours(0, 0, 0, 0)
-  const out: { azimuth: number; elevation: number; past: boolean }[] = []
-  for (let m = 0; m < 24 * 60; m += 10) {
-    const t = new Date(day.getTime() + m * 60_000)
-    const s = sunAt(t, latitude, longitude)
-    if (s.elevation > -0.5) out.push({ ...s, past: t < now })
-  }
-  return out
-}
-
 /** Wind speed in metres per second, from the weather entity's own unit. */
 export function windMs(weather: HassEntity): number {
   const v = Number(weather.attributes.wind_speed)
