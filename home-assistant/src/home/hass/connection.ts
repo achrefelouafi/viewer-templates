@@ -94,6 +94,8 @@ type HassState = {
   unitSystem: UnitSystem
   /** The home's name in Home Assistant (its `location_name`, e.g. 'Home'). */
   locationName: string
+  /** The home's time zone in Home Assistant (IANA, e.g. 'Europe/Amsterdam'); '' when unknown. */
+  timeZone: string
   /** Where the home is (Home Assistant's latitude and longitude, degrees), for the sun's path; null when unknown. */
   location: { latitude: number; longitude: number } | null
   /** Flat dotted translation map from `frontend/get_translations` (entity_component + entity). */
@@ -262,6 +264,7 @@ type HassConfigResponse = {
   language?: string
   unit_system?: Partial<UnitSystem>
   location_name?: string
+  time_zone?: string
   latitude?: number
   longitude?: number
   components?: string[]
@@ -280,6 +283,7 @@ async function readConfig(connection: Connection): Promise<{
   temperatureUnit: string
   unitSystem: UnitSystem
   locationName: string
+  timeZone: string
   location: { latitude: number; longitude: number } | null
 }> {
   try {
@@ -297,11 +301,12 @@ async function readConfig(connection: Connection): Promise<{
       temperatureUnit: unitSystem.temperature,
       unitSystem,
       locationName: cfg.location_name || '',
+      timeZone: cfg.time_zone || '',
       location:
         typeof cfg.latitude === 'number' && typeof cfg.longitude === 'number' ? { latitude: cfg.latitude, longitude: cfg.longitude } : null,
     }
   } catch {
-    return { language: 'en', temperatureUnit: DEFAULT_UNIT_SYSTEM.temperature, unitSystem: DEFAULT_UNIT_SYSTEM, locationName: '', location: null }
+    return { language: 'en', temperatureUnit: DEFAULT_UNIT_SYSTEM.temperature, unitSystem: DEFAULT_UNIT_SYSTEM, locationName: '', timeZone: '', location: null }
   }
 }
 
@@ -382,7 +387,7 @@ export const useHass = create<HassState>((set, get) => {
     set({ status: 'connecting', error: null, hassUrl: auth.data.hassUrl })
     try {
       const connection = await createConnection({ auth })
-      const [{ areaOf, registryOf }, { language, temperatureUnit, unitSystem, locationName, location: place }] = await Promise.all([
+      const [{ areaOf, registryOf }, { language, temperatureUnit, unitSystem, locationName, timeZone, location: place }] = await Promise.all([
         readRegistry(connection),
         readConfig(connection),
       ])
@@ -420,6 +425,12 @@ export const useHass = create<HassState>((set, get) => {
         }, 400)
       }
       connection.addEventListener('ready', reread)
+      // the home moved, or its time zone or units changed, in Home Assistant's settings: read them again
+      void connection.subscribeEvents(() => {
+        void readConfig(connection).then(({ temperatureUnit: t, unitSystem: u, locationName: n, timeZone: z, location: l }) =>
+          set({ temperatureUnit: t, unitSystem: u, locationName: n, timeZone: z, location: l }),
+        )
+      }, 'core_config_updated')
       for (const event of ['area_registry_updated', 'device_registry_updated', 'entity_registry_updated']) {
         void connection.subscribeEvents(reread, event)
       }
@@ -432,6 +443,7 @@ export const useHass = create<HassState>((set, get) => {
         temperatureUnit,
         unitSystem,
         locationName,
+        timeZone,
         location: place,
         translations,
         icons,
@@ -482,6 +494,7 @@ export const useHass = create<HassState>((set, get) => {
     temperatureUnit: DEFAULT_UNIT_SYSTEM.temperature,
     unitSystem: DEFAULT_UNIT_SYSTEM,
     locationName: '',
+    timeZone: '',
     location: null,
     translations: {},
     icons: EMPTY_ICONS,
@@ -559,6 +572,7 @@ export const useHass = create<HassState>((set, get) => {
         temperatureUnit: DEFAULT_UNIT_SYSTEM.temperature,
         unitSystem: DEFAULT_UNIT_SYSTEM,
         locationName: '',
+    timeZone: '',
         location: null,
         translations: {},
         icons: EMPTY_ICONS,

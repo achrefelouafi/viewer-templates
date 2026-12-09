@@ -3,6 +3,7 @@ import { Bug, ChevronDown, MapPin, Search, X } from 'lucide-react'
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { EntityDetails } from '../controls/EntityDetails'
 import { EasyAccessSettings } from './EasyAccessSettings'
+import { HomeClock } from './HomeClock'
 import { AirCard } from './AirCard'
 import { SeasonCard } from './SeasonCard' // TRIAL: season
 import { WeatherCard } from './WeatherCard'
@@ -538,6 +539,8 @@ export function RoomGrid({
                       ? `${totals.on} of ${totals.toggleable} on`
                       : `${totals.count} ${totals.count === 1 ? 'device' : 'devices'}`}
                   </span>
+                  <span aria-hidden="true" className="text-muted-foreground/50 text-[10px]">·</span>
+                  <HomeClock />
                 </div>
               </div>
 
