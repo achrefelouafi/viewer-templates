@@ -30,7 +30,7 @@ The page shows the project named in the address, `/?project=<id>`. Without one i
 | `VITE_PASCAL_ASSETS_URL` | Base URL the viewer resolves relative asset paths against, default `VITE_PASCAL_BASE_URL`. |
 | `VITE_PASCAL_PROJECT_ID` | Project shown when the address has no `?project=`. |
 | `VITE_PASCAL_SOURCE` | `auto` (default): ready bake, otherwise live; `baked`: require a ready bake; `live`: always rebuild. |
-| `VITE_PASCAL_PLUGIN_TREES` | `1` adds the trees plugin to the allowlist. Off by default. |
+| `VITE_PASCAL_PLUGIN_TREES` | `0` leaves the trees plugin out of the allowlist. On by default. |
 | `VITE_PASCAL_POLL_BAKE` | `1` reads the scene again every 30 seconds while a bake is in progress, and switches to it when ready. Off by default, as on the hosted viewer. |
 
 All of them are read at build time and are public: Vite inlines `VITE_*` values into the bundle.
@@ -73,7 +73,7 @@ entry. The packages are pinned to exact git commits in `package.json`.
 | `@pascal-app/plugin-environment` | `environment:` | On |
 | `@pascal-app/plugin-pool` | `pool:` | On |
 | `@pascal-app/plugin-streetscape` | `streetscape:` | On |
-| `@pascal-app/plugin-trees` | `trees:` | Off; `VITE_PASCAL_PLUGIN_TREES=1` |
+| `@pascal-app/plugin-trees` | `trees:` | On; `VITE_PASCAL_PLUGIN_TREES=0` turns it off |
 
 A plugin loads only when the scene has one of its kinds and the scene lists it as installed
 (scenes saved before install state existed enable all of them). Plugins are imported lazily and

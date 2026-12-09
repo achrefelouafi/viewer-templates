@@ -2,7 +2,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { Button, Popover, PopoverContent, PopoverTrigger, type ViewerSource } from '@pascal-app/viewer/ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { type Anchor, type Area, domainOf, type FieldKind, type HomeDevice } from './entities'
+import { type Anchor, type Area, domainOf, type FieldKind, type HomeDevice, skyFor } from './entities'
 import { useHass } from './hass/connection'
 import { HomeEffects, type PinRefs } from './HomeEffects'
 import { OutdoorSky } from './sky/OutdoorSky'
@@ -302,6 +302,9 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   // the weather preview (a debug mode) stands in for the weather and the sun while it is on
   const entities = usePreviewEntities(home.entities)
   const weatherId = home.connected ? defaultWeatherId(entities) : null
+  // the light follows the weather: clear, fair, cloudy or overcast (fair while it is unknown)
+  const condition = weatherId ? entities[weatherId]?.state : undefined
+  const sky = !condition || condition === 'unavailable' || condition === 'unknown' ? 'fair' : skyFor(condition)
   const air = useAir(entities)
   const airOn = useAirWidget((s) => s.sky)
   // the floors shown, for the sky to find the roof: with a floor picked, it and those under it (the
@@ -322,7 +325,7 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
   }, [home.source.nodes])
   return (
     <>
-      <HomeNoir hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
+      <HomeNoir sky={sky} hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
       {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={entities} layer={layer} temperatureUnit={temperatureUnit} levelOf={home.source.objectFor} precipitation={!skyOn} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
       {home.connected && (skyOn || (airOn && air)) && home.areas.length > 0 && (
         <OutdoorSky areas={home.areas} weather={weatherId ? entities[weatherId] : undefined} sun={entities['sun.sun']} northRotation={northRotation} location={location} levels={levels} air={airOn ? air : null} sky={skyOn} />

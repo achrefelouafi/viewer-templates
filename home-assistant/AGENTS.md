@@ -52,7 +52,7 @@ read it before changing how projects are read.
   files, allowlisted file extensions, no hidden files or symlinks, no plugin code in the entry
   chunk and no test output in `dist/`.
 - **Plugins come only from the allowlist** in `src/runtime/plugins.ts`, with literal `/render`
-  imports. Never import a package or URL named by scene data. Keep trees opt-in.
+  imports. Never import a package or URL named by scene data. Trees are on by default (`VITE_PASCAL_PLUGIN_TREES=0` turns them off).
 - **Load plugins before mounting a graph, and hold the read-only lease for the scene's
   lifetime.** `prepareSceneRuntime` does both; dispose its result after the scene unmounts.
   Registries are singletons, so render one project per page.

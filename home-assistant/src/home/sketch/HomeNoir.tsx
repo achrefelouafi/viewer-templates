@@ -396,8 +396,21 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
   },
 }
 
-/** Pascal's scene theme for the tour: the Noir editor's background, ground and light rig. */
-function tourAppearance(dark: boolean) {
+/** The sky over the home, from the Home Assistant weather (`skyFor`). */
+export type SkyCover = 'clear' | 'fair' | 'cloudy' | 'overcast'
+
+/** How each sky changes the rig: the key (the sun) dims, cools and gives way to the ambient as the
+    clouds close in. Fair is the rig as it always was. */
+const SKY_LIGHT: Record<SkyCover, { key: number; ambient: number; color: string }> = {
+  clear: { key: 1.2, ambient: 0.85, color: '#fff4e2' },
+  fair: { key: 1, ambient: 1, color: '#ffffff' },
+  cloudy: { key: 0.65, ambient: 1.15, color: '#f1f4fb' },
+  overcast: { key: 0.35, ambient: 1.3, color: '#e4eaf4' },
+}
+
+/** Pascal's scene theme for the tour: the Noir editor's background, ground and light rig, lit for the sky. */
+function tourAppearance(dark: boolean, sky: SkyCover) {
+  const light = SKY_LIGHT[sky]
   const base = getSceneTheme(dark ? 'night' : 'paper')
   const palette = PALETTES[dark ? 'noir' : 'paper']
   return {
@@ -408,10 +421,10 @@ function tourAppearance(dark: boolean) {
     // One key light and the ambient only: every light lengthens every lit material's shader. The
     // hemisphere and the back fill are folded into the ambient (Pascal mounts no hemisphere
     // without `hemi`), and the key's shadow redraws only on change (`KeyShadowOnChange`).
-    ambient: { color: '#ffffff', intensity: dark ? 1.15 : 2 },
+    ambient: { color: '#ffffff', intensity: (dark ? 1.15 : 2) * light.ambient },
     hemi: undefined,
     lights: [
-      { position: [-9, 16, 8] as [number, number, number], color: '#ffffff', intensity: dark ? 2.2 : 2.4, castShadow: true },
+      { position: [-9, 16, 8] as [number, number, number], color: light.color, intensity: (dark ? 2.2 : 2.4) * light.key, castShadow: true },
     ],
     toneMappingExposure: 1,
     postprocessing: { ambientOcclusion: true, colorGrading: false },
@@ -1188,8 +1201,10 @@ function useScreenBackdrop(material: THREE.Material) {
   })
 }
 
-export function HomeNoir({ source, keep, hide, room = null }: {
+export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
   source: ViewerSource
+  /** The sky from the Home Assistant weather: it sets the light (fair with no weather entity). */
+  sky?: SkyCover
   keep: ReadonlySet<string>
   hide?: ReadonlySet<string>
   room?: string | null
@@ -1215,7 +1230,7 @@ export function HomeNoir({ source, keep, hide, room = null }: {
 
   // The Noir theme and Pascal's ink edges; the viewer's own look comes back on unmount. Set on the
   // store directly, so nothing is written to the visitor's saved preferences.
-  const appearance = useMemo(() => tourAppearance(dark), [dark])
+  const appearance = useMemo(() => tourAppearance(dark, sky), [dark, sky])
   useLayoutEffect(() => {
     const before = useViewer.getState()
     const saved = { edges: before.edges, shadows: before.shadows, textures: before.textures }

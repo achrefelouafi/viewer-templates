@@ -63,7 +63,7 @@ test('plugin install gates, legacy graphs and untrusted package data obey the al
       nonArray: pluginInstallStateOf({ installedPlugins: 'broken' }).hasExplicitPluginInstallState,
     }
   })
-  expect(result.legacy.sort()).toEqual(['@pascal-app/plugin-pool', '@pascal-app/plugin-streetscape'])
+  expect(result.legacy.sort()).toEqual(['@pascal-app/plugin-pool', '@pascal-app/plugin-streetscape', '@pascal-app/plugin-trees'])
   expect(result.empty).toEqual([])
   expect(result.explicit).toEqual(['@pascal-app/plugin-pool'])
   expect(result.malformed).toEqual({ installedPlugins: ['pascal:pool'], hasExplicitPluginInstallState: true })

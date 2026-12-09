@@ -11,7 +11,8 @@ export const PASCAL_SOURCE: 'auto' | 'baked' | 'live' =
   import.meta.env.VITE_PASCAL_SOURCE === 'baked' || import.meta.env.VITE_PASCAL_SOURCE === 'live'
     ? import.meta.env.VITE_PASCAL_SOURCE
     : 'auto'
-export const PASCAL_PLUGIN_TREES = import.meta.env.VITE_PASCAL_PLUGIN_TREES === '1'
+// on unless switched off: a home's garden reads as its own with its trees
+export const PASCAL_PLUGIN_TREES = import.meta.env.VITE_PASCAL_PLUGIN_TREES !== '0'
 export const PASCAL_POLL_BAKE = import.meta.env.VITE_PASCAL_POLL_BAKE === '1'
 
 /** Query, captured callback, then deployment default, in that order. */
