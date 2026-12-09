@@ -145,10 +145,26 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
   }, [compact, roomsOpen])
-  // the device controls and the link cards open beside the panel, never under it
+  // the bottom-right toolbar wraps onto more lines on a narrow screen: measure where its top is, so the
+  // cards on the right end above it instead of running under it
+  const toolbar = useRef<HTMLDivElement>(null)
+  const [cardBottom, setCardBottom] = useState(80)
+  useEffect(() => {
+    const bar = toolbar.current
+    const box = bar?.offsetParent
+    if (!bar || !box) return
+    const measure = () => setCardBottom(Math.max(16, Math.round(box.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 12)))
+    const ro = new ResizeObserver(measure)
+    ro.observe(bar)
+    ro.observe(box)
+    measure()
+    return () => ro.disconnect()
+  }, [])
+  // the device controls and the link cards open beside the panel, never under it, and end above the toolbar
   const cardPlace = {
     '--card-top': compact ? '4.25rem' : exploreOpen ? '1rem' : '4.75rem',
     '--card-right': compact || !exploreOpen ? '1rem' : '20rem',
+    '--card-bottom': `${cardBottom}px`,
   } as CSSProperties
   // an item clicked on the plan opens its links where a device's controls would: one card at a time
   const [itemId, setItemId] = useState<string | null>(null)
@@ -274,7 +290,7 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
 
       {/* bottom right (over the Home Assistant pill on a phone): let the picked room go (not everyone knows Escape, and a tablet has none),
           the rooms' labels on or off, light or dark, the guide to linking devices, and the settings (solid or glass) */}
-      <div data-label-avoid className="pointer-events-none absolute right-4 bottom-[4.75rem] z-30 flex flex-wrap items-center justify-end gap-2 sm:right-6 sm:bottom-6">
+      <div ref={toolbar} data-label-avoid className="pointer-events-none absolute right-4 bottom-[4.75rem] z-30 flex flex-wrap items-center justify-end gap-2 sm:right-6 sm:bottom-6">
         {roomName && (
           <button aria-label={`Deselect ${roomName}`} className={TOOL} onClick={() => pickRoom(null)} type="button">
             <X aria-hidden="true" className="h-3.5 w-3.5" />

@@ -143,7 +143,7 @@ export function EntityDetails({ entity, formatters }: EntityDetailsProps) {
       </button>
 
       {open && (
-        <div className="mt-1.5 grid gap-1.5 rounded-xl bg-foreground/4 p-2.5 text-xs">
+        <div className="mt-1.5 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-xl bg-foreground/4 p-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="text-muted-foreground">
               {formatters.localize('ui.dialogs.more_info_control.entity_id') || 'Entity ID'}
@@ -168,18 +168,19 @@ export function EntityDetails({ entity, formatters }: EntityDetailsProps) {
               <span className="shrink-0 text-muted-foreground">
                 {formatters.localize('ui.dialogs.more_info_control.last_changed') || 'Last changed'}
               </span>
-              <span className="text-right text-foreground">
+              <span className="min-w-0 text-right text-foreground [overflow-wrap:anywhere]">
                 {formatAbsoluteTime(entity.last_changed, formatters.language, neverLabel)}
               </span>
             </div>
           )}
 
           {attributes.length > 0 ? (
-            <div className="mt-1 grid gap-1.5 border-t border-border/50 pt-1.5">
+            <div className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-1.5 border-t border-border/50 pt-1.5">
               {attributes.map((attr) => (
                 <div key={attr.name} className="flex items-start justify-between gap-3">
                   <span className="shrink-0 text-muted-foreground">{attr.label}</span>
-                  <span className="min-w-0 break-words text-right text-foreground">
+                  {/* anywhere, not break-words: names with no spaces (com.android.…) must wrap too, or they widen the card */}
+                  <span className="min-w-0 text-right text-foreground [overflow-wrap:anywhere]">
                     {renderAttributeValue(entity, attr.name, formatters)}
                   </span>
                 </div>
