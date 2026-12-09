@@ -15,7 +15,10 @@ import * as THREE from 'three'
    The linked lamps that are on still all show, by the light they give and their fitting's own lit
    bulb (no halo drawn at the bulb: without a ceiling it floats in the air):
    - lamps near one another (a kitchen's row of downlights) are lit as one light at their middle,
-     as bright as all of them, so a room of six takes one slot, not six;
+     as bright as all of them, so a room of six takes one slot, not six; but where a bulb reports
+     its colour, only lamps alike in colour merge: a red lamp beside a green one keeps its own
+     light, or both would shine their mixed colour;
+   - a linked lamp's own catalog bulb shines in its Home Assistant light's colour, not the model's;
    - the few slots go to the groups that add most to the view. */
 
 /** How many lights shine at once. The count never changes: a new light count recompiles every material. */
@@ -24,6 +27,9 @@ const SLOTS = 6
 const MERGE = 2.6
 /** ...when on the same storey: this near in height. */
 const MERGE_HEIGHT = 1.5
+/** ...and this alike in colour: the distance between their hues at full strength (0..1.7). Warm
+    whites of a few hundred kelvin apart merge; a coloured lamp does not merge with a white one. */
+const MERGE_COLOUR = 0.3
 /** How often (seconds) the slots are handed out again; a camera move does it at once. */
 const REASSIGN = 0.25
 /** Nearer than this (metres squared) a light counts as this near, so one at the eye cannot win alone. */
@@ -39,6 +45,10 @@ export type LampSource = {
   color: THREE.ColorRepresentation
   distance: number
   decay?: number
+  /** The Pascal item it lights, when it is a linked lamp: that item's catalog bulb takes its colour... */
+  nodeId?: string
+  /** ...while this says the colour is the device's own (a dimmer reports none, and keeps the model's white). */
+  reportsColour?: () => boolean
 }
 
 /** The template's own lights (one per Home Assistant light entity), beside Pascal's catalog lamps. */
@@ -58,8 +68,26 @@ function shown(object: THREE.Object3D | undefined): boolean {
 /** Lamps lit as one light: where it shines from, how bright, how far, in what colour. */
 type Group = { key: string; at: THREE.Vector3; intensity: number; distance: number; color: THREE.Color; decay: number }
 
-/** An on lamp, read once per hand-out. */
-type Lit = { source: LampSource; at: THREE.Vector3; intensity: number }
+/** An on lamp, read once per hand-out: `hue` is its colour at full strength, in sRGB, and
+    `reported` whether that colour is the device's own rather than a guess (a dimmer, a model's white). */
+type Lit = { source: LampSource; at: THREE.Vector3; intensity: number; hue: THREE.Color; reported: boolean }
+
+/** A colour scaled so its strongest channel is 1, so only hue and saturation are compared. */
+function hueOf(color: THREE.ColorRepresentation): THREE.Color {
+  const c = new THREE.Color(color)
+  const rgb = c.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace)
+  const max = Math.max(rgb.r, rgb.g, rgb.b) || 1
+  return c.setRGB(rgb.r / max, rgb.g / max, rgb.b / max, THREE.SRGBColorSpace)
+}
+
+/** Whether two lamps' colours are near enough to be lit as one light. Guessed whites always are:
+    lamps that report no colour merge as they always have. */
+function alike(a: Lit, b: Lit): boolean {
+  if (!a.reported && !b.reported) return true
+  const x = a.hue.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace)
+  const y = b.hue.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace)
+  return Math.hypot(x.r - y.r, x.g - y.g, x.b - y.b) < MERGE_COLOUR
+}
 
 /**
  * @param keep the graph node ids Home Assistant drives: only their catalog lamps may shine.
@@ -123,25 +151,30 @@ export function LampLights({ keep }: { keep: ReadonlySet<string> }) {
   /** Every linked lamp that is on and drawn, and the template's own lights that are on. */
   function gather(): Lit[] {
     const lit: Lit[] = []
-    const add = (source: LampSource) => {
+    const add = (source: LampSource, reported: boolean, color = source.color) => {
       const intensity = source.intensity()
       const at = new THREE.Vector3()
-      if (intensity > 0 && source.position(at)) lit.push({ source, at, intensity })
+      if (intensity > 0 && source.position(at)) lit.push({ source: color === source.color ? source : { ...source, color }, at, intensity, hue: hueOf(color), reported })
     }
+    // a linked lamp's catalog bulb shines in its light's colour (a Hue bulb set to red), not the model's warm white
+    const colourOf = new Map<string, THREE.ColorRepresentation>()
+    for (const source of ownLamps.values()) if (source.nodeId && source.reportsColour?.()) colourOf.set(source.nodeId, source.color)
     for (const reg of useItemLightPool.getState().registrations.values()) {
       if (!keepRef.current.has(reg.nodeId) || !reg.isEligible()) continue
       if (!shown(sceneRegistry.nodes.get(reg.nodeId as AnyNodeId))) continue
-      add(catalogLamp(reg))
+      const lamp = catalogLamp(reg)
+      const colour = colourOf.get(reg.nodeId)
+      add(lamp, colour !== undefined, colour ?? lamp.color)
     }
-    for (const source of ownLamps.values()) add(source)
+    for (const source of ownLamps.values()) add(source, source.reportsColour?.() ?? false)
     return lit
   }
 
-  /** Lamps near one another as one light, brightest lamp first (its key names the group). */
+  /** Lamps near one another and alike in colour as one light, brightest lamp first (its key names the group). */
   function merge(lit: Lit[]): Group[] {
     const groups: (Group & { members: Lit[] })[] = []
     for (const lamp of [...lit].sort((a, b) => b.intensity - a.intensity)) {
-      const near = groups.find((g) => Math.abs(g.members[0]!.at.y - lamp.at.y) < MERGE_HEIGHT && Math.hypot(g.members[0]!.at.x - lamp.at.x, g.members[0]!.at.z - lamp.at.z) < MERGE)
+      const near = groups.find((g) => Math.abs(g.members[0]!.at.y - lamp.at.y) < MERGE_HEIGHT && Math.hypot(g.members[0]!.at.x - lamp.at.x, g.members[0]!.at.z - lamp.at.z) < MERGE && alike(g.members[0]!, lamp))
       if (near) near.members.push(lamp)
       else groups.push({ key: lamp.source.key, members: [lamp], at: new THREE.Vector3(), intensity: 0, distance: 0, color: new THREE.Color(0, 0, 0), decay: 2 })
     }

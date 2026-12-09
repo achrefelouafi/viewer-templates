@@ -91,7 +91,7 @@ export function HomeEffects({ devices, areas, indoor = areas, entities, layer, t
           {/* the linked model's own animation and lights (a fan's blades, a lamp's bulb), as the device is */}
           {d.nodeId && drivers.has(d.entityId) && <PascalItemSync nodeId={d.nodeId} entity={e} />}
           {(() => { switch (d.effect ?? familyOf(e)) {
-          case 'light': return <LightEffect entity={e} anchor={d.anchor} floorY={floorY} />
+          case 'light': return <LightEffect entity={e} anchor={d.anchor} floorY={floorY} nodeId={d.nodeId} />
           case 'airflow': return <AirflowEffect entity={e} anchor={d.anchor} />
           case 'rotor': return <RotorEffect entity={e} anchor={d.anchor} floorY={floorY} />
           case 'opening': return <OpeningEffect {...p} />
