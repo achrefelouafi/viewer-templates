@@ -402,7 +402,7 @@ function ConnectCard({ home }: { home: HomeLayer }) {
     <>
       {signIn.mounted && <HomeSignIn leaving={signIn.leaving} />}
       {home.connected && (
-      <div data-label-avoid className="pointer-events-auto absolute bottom-4 left-4 z-30 flex items-center gap-2 rounded-full border border-border/60 bg-background/95 py-1.5 pr-1.5 pl-4 text-sm shadow-lg backdrop-blur">
+      <div data-label-avoid className="pointer-events-auto absolute bottom-4 left-4 z-30 flex items-center gap-2 rounded-xl border border-border/60 bg-background/95 py-1.5 pr-1.5 pl-4 text-sm shadow-lg backdrop-blur">
         <i className="size-2 rounded-full bg-[#3ddc97]" />
         <span className="text-muted-foreground">Home Assistant</span>
         <b className="font-medium">{linked} linked</b>

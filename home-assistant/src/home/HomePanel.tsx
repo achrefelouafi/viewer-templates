@@ -54,6 +54,7 @@ import { MoreInfoLock } from './controls/MoreInfoLock'
 import { MoreInfoMediaPlayer } from './controls/MoreInfoMediaPlayer'
 import { TvWeatherControl } from './weather/TvWeatherControl'
 import { isTv } from './weather/weather'
+import { kindFromWords } from './link/classify'
 import { TvRemotePad, useRemoteFor } from './controls/TvRemotePad'
 import { MoreInfoInputBoolean, MoreInfoSiren, MoreInfoSwitch } from './controls/MoreInfoToggleDomains'
 import { MoreInfoUpdate } from './controls/MoreInfoUpdate'
@@ -75,6 +76,13 @@ const Svg = ({ children, className = 'size-4' }: { children: ReactNode; classNam
     {children}
   </svg>
 )
+/** A fan its name calls a ceiling fan ("Bedroom ceiling fan", "ventilateur de plafond"), by the same
+    words linking uses, or that Home Assistant gives the ceiling fan icon. */
+function isCeilingFan(e: HassEntity): boolean {
+  if (e.attributes.icon === 'mdi:ceiling-fan' || e.attributes.icon === 'mdi:ceiling-fan-light') return true
+  return kindFromWords(`${nameOf(e)} ${e.entity_id.split('.')[1]?.replace(/_/g, ' ') ?? ''}`) === 'ceiling-fan'
+}
+
 export function Icon({ e, className }: { e: HassEntity; className?: string }) {
   const dc = e.attributes.device_class
   const I = (d: string) => <Svg className={className}><path d={d} /></Svg>
@@ -131,7 +139,9 @@ export function Icon({ e, className }: { e: HassEntity; className?: string }) {
       return <Svg className={className}><path d="M5 21V4h10v17M15 5l4 1v15M11 12h.01M3 21h18" /></Svg>
     }
     case 'light': return <Svg className={className}><path d="M12 2v5M5 13a7 7 0 0 1 14 0zM10 17a2 2 0 0 0 4 0" /></Svg>
-    case 'fan': return <Svg className={className}><circle cx="12" cy="12" r="1.6" /><path d="M12 10.4C9 7 10 3 13 3s3.5 4-1 7.4M13.6 12c3.4-3 7.4-2 7.4 1s-4 3.5-7.4-1M12 13.6c3 3.4 2 7.4-1 7.4s-3.5-4 1-7.4M10.4 12C7 15 3 14 3 11s4-3.5 7.4 1" /></Svg>
+    case 'fan':
+      if (isCeilingFan(e)) return <Svg className={className}><path transform="translate(0 3.5)" d="M12 3v3.5M8.5 6.5h7l-1 3.5h-5zM9 8C5.5 7.4 2 8.2 2 9.5s3.5 2.1 7 1M15 8c3.5-.6 7 .2 7 1.5s-3.5 2.1-7 1M9.5 10v1.5a2.5 2.5 0 0 0 5 0V10" /></Svg>
+      return <Svg className={className}><circle cx="12" cy="12" r="1.6" /><path d="M12 10.4C9 7 10 3 13 3s3.5 4-1 7.4M13.6 12c3.4-3 7.4-2 7.4 1s-4 3.5-7.4-1M12 13.6c3 3.4 2 7.4-1 7.4s-3.5-4 1-7.4M10.4 12C7 15 3 14 3 11s4-3.5 7.4 1" /></Svg>
     case 'climate': return <Svg className={className}><rect x="2.5" y="4" width="19" height="9" rx="2" /><path d="M6 10h12M7 16.5c0 1.5-1.5 1.5-1.5 3M12 16.5c0 1.5-1.5 1.5-1.5 3M17 16.5c0 1.5-1.5 1.5-1.5 3" /></Svg>
     default: {
       const k = fieldOf(e)
@@ -787,7 +797,7 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
       )}
 
       {/* the device list, by room */}
-      {/* ends above the Home Assistant pill at the bottom left (bottom-4, about 3rem tall) */}
+      {/* ends above the Home Assistant bar at the bottom left (bottom-4, about 3rem tall) */}
       <aside aria-label="Devices" data-label-avoid className="pointer-events-auto absolute top-4 left-4 flex max-h-[calc(100%-6rem)] w-72 flex-col overflow-hidden rounded-2xl border border-border/60 bg-background/90 shadow-lg backdrop-blur">
         <header className="grid gap-1 border-border/60 border-b px-4 py-3">
           <b className="flex items-center gap-2 font-semibold leading-snug"><HomeAssistantLogo /><span className="min-w-0">{title}</span></b>
