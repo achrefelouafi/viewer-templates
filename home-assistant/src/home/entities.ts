@@ -89,8 +89,10 @@ export function familyOf(e: HassEntity): EffectFamily {
   }
 }
 
-/** Domains the viewer can switch on and off with one tap (the rest have their own controls). */
-export const TOGGLE_DOMAINS = ['light', 'climate', 'fan', 'switch', 'siren', 'media_player', 'camera', 'humidifier', 'remote']
+/** Domains the viewer can switch on and off with one tap (the rest have their own controls).
+   TVs and remotes aren't here: their card has its own power button and remote, and a plain
+   on/off switch beside it only disagrees with them when the TV's reported state lags. */
+export const TOGGLE_DOMAINS = ['light', 'climate', 'fan', 'switch', 'siren', 'camera', 'humidifier']
 
 /** The colour a status or alert binary sensor shows while it is on. */
 export function binaryColor(dc: string) {

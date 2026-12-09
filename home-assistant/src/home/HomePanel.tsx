@@ -812,7 +812,7 @@ export function HomePanel({ title, owner = null, devices, areas, entities, selec
         <header className="grid gap-1 border-border/60 border-b px-4 py-3">
           <b className="flex items-center gap-2 font-semibold leading-snug"><HomeAssistantLogo /><span className="min-w-0">{title}</span></b>
           {owner && <span className="truncate font-mono text-[10px] text-muted-foreground">By {owner}</span>}
-          <span className="mt-0.5 flex items-center gap-1.5 text-muted-foreground text-xs"><i className="size-1.5 rounded-full bg-emerald-400" />{active.length} of {switchable.length} on</span>
+          {switchable.length > 0 && <span className="mt-0.5 flex items-center gap-1.5 text-muted-foreground text-xs"><i className="size-1.5 rounded-full bg-emerald-400" />{active.length} of {switchable.length} on</span>}
         </header>
         {/* only what is linked to the plan, by room: a device is linked by clicking its furniture */}
         <div className="ui-scroll overflow-y-auto py-1">
