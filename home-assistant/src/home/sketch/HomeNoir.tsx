@@ -7,6 +7,7 @@ import * as THREE from 'three'
 import { and, float, Fn, If, int, length, Loop, mix, mrt, oneMinus, output, positionWorld, pow, screenSize, screenUV, select, smoothstep, uniform, uniformArray, uv, vec2, vec4 } from 'three/tsl'
 import { MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type NodeMaterial } from 'three/webgpu'
 import { type DevelopRoom, insideOutline, roomOf } from './roomInk'
+import { sunLook, useSunVignette } from './sunLook'
 
 /**
  * The home as the guided tour draws it in the viewer-templates-tour project's `TourNoir`, in
@@ -408,24 +409,30 @@ const KEY_DISTANCE = 20
 /** The lowest the key goes: a sun on the horizon would rake shadows across the whole site. */
 const KEY_MIN_ELEVATION = 12
 
-/** The key light's place and look: from the sun by day; by night from the moon, opposite it,
-    fainter and cooler. Without a sun, the fixed rig's place. */
-function keyFrom(sun: SunPlace | null): { position: [number, number, number]; key: number; tint: string | null } {
-  if (!sun) return { position: [-9, 16, 8], key: 1, tint: null }
+/** The key light's place and strength: from the sun by day; by night from the moon, opposite it,
+    fainter (its cooler cast is the night's look, `sunLook`). Without a sun, the fixed rig's place. */
+function keyFrom(sun: SunPlace | null): { position: [number, number, number]; key: number } {
+  if (!sun) return { position: [-9, 16, 8], key: 1 }
   const night = sun.elevation < 0
   const heading = night ? sun.azimuth + 180 : sun.azimuth
   const elevation = night ? Math.min(60, Math.max(25, -sun.elevation)) : Math.max(KEY_MIN_ELEVATION, sun.elevation)
   const a = (heading * Math.PI) / 180 + sun.northRotation
   const e = (elevation * Math.PI) / 180
   const flat = KEY_DISTANCE * Math.cos(e)
-  return { position: [Math.sin(a) * flat, KEY_DISTANCE * Math.sin(e), -Math.cos(a) * flat], key: night ? 0.6 : 1, tint: night ? '#cfd9ff' : null }
+  return { position: [Math.sin(a) * flat, KEY_DISTANCE * Math.sin(e), -Math.cos(a) * flat], key: night ? 0.6 : 1 }
+}
+
+/** Two colours multiplied, as a light's colour and a cast on it. */
+function tinted(color: string, cast: string): string {
+  return `#${new THREE.Color(color).multiply(new THREE.Color(cast)).getHexString()}`
 }
 
 /** Pascal's scene theme for the tour: the Noir editor's background, ground and light rig, lit for
-    the sky and from where the sun really is. */
+    the sky and from where the sun really is, with the picture's look for the sun's phase. */
 function tourAppearance(dark: boolean, sky: SkyCover, sun: SunPlace | null) {
   const light = SKY_LIGHT[sky]
   const key = keyFrom(sun)
+  const look = sunLook(sun?.elevation ?? null)
   const base = getSceneTheme(dark ? 'night' : 'paper')
   const palette = PALETTES[dark ? 'noir' : 'paper']
   return {
@@ -436,12 +443,14 @@ function tourAppearance(dark: boolean, sky: SkyCover, sun: SunPlace | null) {
     // One key light and the ambient only: every light lengthens every lit material's shader. The
     // hemisphere and the back fill are folded into the ambient (Pascal mounts no hemisphere
     // without `hemi`), and the key's shadow redraws only on change (`KeyShadowOnChange`).
-    ambient: { color: '#ffffff', intensity: (dark ? 1.15 : 2) * light.ambient },
+    ambient: { color: look.ambient, intensity: (dark ? 1.15 : 2) * light.ambient },
     hemi: undefined,
     lights: [
-      { position: key.position, color: key.tint ?? light.color, intensity: (dark ? 2.2 : 2.4) * light.key * key.key, castShadow: true },
+      { position: key.position, color: tinted(light.color, look.key), intensity: (dark ? 2.2 : 2.4) * light.key * key.key, castShadow: true },
     ],
-    toneMappingExposure: 1,
+    // the sun's phase sets the exposure (and the vignette, `useSunVignette`), as Pascal's daylight look does
+    toneMappingExposure: look.exposure,
+    vignette: look.vignette,
     // Pascal's post-processing as its template has it: ambient occlusion and its colour grade
     postprocessing: { ambientOcclusion: true, colorGrading: true },
   }
@@ -1038,6 +1047,7 @@ export function HomeNoir({ source, keep, hide, room = null, sky = 'fair', sun = 
   // The Noir theme and Pascal's ink edges; the viewer's own look comes back on unmount. Set on the
   // store directly, so nothing is written to the visitor's saved preferences.
   const appearance = useMemo(() => tourAppearance(dark, sky, sun), [dark, sky, sun])
+  useEffect(() => useSunVignette.setState({ strength: appearance.vignette }), [appearance])
   useLayoutEffect(() => {
     const before = useViewer.getState()
     const saved = { edges: before.edges, shadows: before.shadows, textures: before.textures }

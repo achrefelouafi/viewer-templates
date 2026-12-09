@@ -23,6 +23,7 @@ import { insideOutline, roomOf } from './sketch/roomInk'
 import { readStore, updateStore } from './storage'
 import { playPick, useUiSounds } from './sound'
 import { HelpGuide } from './sketch/HelpGuide'
+import { SunVignette } from './sketch/sunLook'
 import { SettingsMenu, ThemeSwitch } from './sketch/SettingsMenu'
 
 /* A Pascal project as the effects lab shows its home (src/lab/Lab.tsx), with the visitor's own
@@ -258,6 +259,8 @@ function HomeStage({ projectId, ownerName, title, sceneReady, onSceneReady, scen
         {/* the guided tour's wireframe over everything but what Home Assistant drives and the picked room, and their effects */}
         <HomeScene home={home} layer={layer} onPress={press} pins={pins} room={roomId} selected={selected} />
       </Viewer>
+      {/* the sun's vignette, as Pascal's daylight look draws it, over the 3D view and under the panels */}
+      <SunVignette />
 
       <div className="contents" style={cardPlace}>
       <HomeOverlay home={home} itemId={itemId} layer={layer} onCloseItem={() => setItemId(null)} onGroup={zoomTo} onLayer={setLayer} onSelect={select} pins={pins}
