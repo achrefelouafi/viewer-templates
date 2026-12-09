@@ -1,12 +1,12 @@
-import { Box, EyeOff, Moon, Settings, Sparkles, Square, Sun, Volume2, VolumeX } from 'lucide-react'
+import { Moon, Settings, Sparkles, Square, Sun, Volume2, VolumeX } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { type RenderQualityChoice, useViewer } from '@pascal-app/viewer'
 import { useSoundsOn } from '../sound'
-import { choosePlanEdges, chooseTheme, chooseUiStyle, isDark, planEdges, type UiStyle, uiStyle } from '../../theme'
+import { chooseTheme, chooseUiStyle, isDark, type UiStyle, uiStyle } from '../../theme'
 
 /** The theme and the interface's style as they are now, following every change. */
 function useLook() {
-  const read = () => ({ dark: isDark(), style: uiStyle(), edges: planEdges() })
+  const read = () => ({ dark: isDark(), style: uiStyle() })
   const [look, setLook] = useState(read)
   useEffect(() => {
     const sync = () => setLook(read())
@@ -28,7 +28,7 @@ function useLook() {
  */
 export function SettingsMenu({ className = '' }: { className?: string }) {
   const [open, setOpen] = useState(false)
-  const { style, edges } = useLook()
+  const { style } = useLook()
   const [sounds, setSounds] = useSoundsOn()
   // Pascal's own quality tiers, as the immersive viewer offers them: Auto follows the device
   const quality = useViewer((s) => s.renderQuality)
@@ -67,10 +67,6 @@ export function SettingsMenu({ className = '' }: { className?: string }) {
           <Choice label="Interface">
             <Option active={style === 'solid'} icon={<Square className="h-3.5 w-3.5" />} label="Solid" onClick={() => pick('solid')} />
             <Option active={style === 'glass'} icon={<Sparkles className="h-3.5 w-3.5" />} label="Glass" onClick={() => pick('glass')} />
-          </Choice>
-          <Choice label="Wireframe edges">
-            <Option active={!edges} icon={<EyeOff className="h-3.5 w-3.5" />} label="Hidden" onClick={() => choosePlanEdges(false)} />
-            <Option active={edges} icon={<Box className="h-3.5 w-3.5" />} label="Shown" onClick={() => choosePlanEdges(true)} />
           </Choice>
           <Choice columns={4} detail={qualityChoice === 'auto' ? `Auto (${quality})` : quality} label="Quality">
             {QUALITIES.map((q) => (

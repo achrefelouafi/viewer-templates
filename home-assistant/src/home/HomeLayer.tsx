@@ -5,10 +5,10 @@ import * as THREE from 'three'
 import { type Anchor, type Area, domainOf, type FieldKind, type HomeDevice, skyFor } from './entities'
 import { useHass } from './hass/connection'
 import { HomeEffects, type PinRefs } from './HomeEffects'
-import { OutdoorSky } from './sky/OutdoorSky'
+import { OutdoorSky, useMinute } from './sky/OutdoorSky'
 import { usePreviewEntities } from './sky/WeatherPreview'
 import { useAir, useAirWidget } from './sky/air'
-import { useSkyLayer } from './sky/sky'
+import { sunAt, useSkyLayer } from './sky/sky'
 import { defaultWeatherId } from './weather/weather'
 import { HomeAssistantLogo } from './HomeAssistantLogo'
 import { HomePanel } from './HomePanel'
@@ -16,7 +16,7 @@ import { HomeSignIn, useSplashFade } from './Splash'
 import { anchorOf, type EntityInfo, entityInfos, type Link, linkHome, type LinkReport, wantsOf } from './link/match'
 import { formatReport } from './link/report'
 import { graphPlacement, type GraphNodes, polygonOf, readThings, type Room, type Thing, turnFacing } from './link/scene'
-import { HomeNoir } from './sketch/HomeNoir'
+import { HomeNoir, type SunPlace } from './sketch/HomeNoir'
 import { homeOf, linkOf, pickOf, readStore, ROOM_PICK, updateStore } from './storage'
 import { MediaEffect } from './effects/MediaEffects'
 import type { HassEntities } from './entities'
@@ -323,9 +323,23 @@ export function HomeScene({ home, pins, selected, layer, onPress, room = null }:
     const site = Object.values(home.source.nodes as Record<string, { type?: string; northRotation?: number } | undefined>).find((n) => n?.type === 'site')
     return typeof site?.northRotation === 'number' ? site.northRotation : 0
   }, [home.source.nodes])
+  // the key light comes from where the sun is: Home Assistant's `sun.sun` (the weather preview's hour
+  // while it is on), else worked out for the home's location; whole degrees, so it moves in steps
+  const sunEntity = home.connected ? entities['sun.sun'] : undefined
+  const minute = useMinute()
+  const sunPlace = useMemo<SunPlace | null>(() => {
+    const a = sunEntity?.attributes
+    const now = typeof a?.azimuth === 'number' && typeof a?.elevation === 'number'
+      ? { azimuth: a.azimuth, elevation: a.elevation }
+      : home.connected && location ? sunAt(new Date(minute * 60_000), location.latitude, location.longitude) : null
+    return now ? { azimuth: Math.round(now.azimuth), elevation: Math.round(now.elevation), northRotation } : null
+  }, [sunEntity, home.connected, location, minute, northRotation])
+  const sunKey = sunPlace ? `${sunPlace.azimuth}/${sunPlace.elevation}/${northRotation}` : ''
+  // the same place keeps the same object, so the light is not rebuilt every minute
+  const sun = useMemo(() => sunPlace, [sunKey])
   return (
     <>
-      <HomeNoir sky={sky} hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
+      <HomeNoir sky={sky} sun={sun} hide={HIDDEN_KINDS} keep={home.kept} room={room} source={home.source} />
       {home.connected && <HomeEffects devices={home.devices} areas={home.areas} entities={entities} layer={layer} temperatureUnit={temperatureUnit} levelOf={home.source.objectFor} precipitation={!skyOn} floorY={FLOOR_Y} pins={pins} selected={selected} onPress={onPress} />}
       {home.connected && (skyOn || (airOn && air)) && home.areas.length > 0 && (
         <OutdoorSky areas={home.areas} weather={weatherId ? entities[weatherId] : undefined} sun={entities['sun.sun']} northRotation={northRotation} location={location} levels={levels} air={airOn ? air : null} sky={skyOn} />

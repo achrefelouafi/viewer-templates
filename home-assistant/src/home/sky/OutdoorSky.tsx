@@ -53,7 +53,7 @@ function useDark() {
 }
 
 /** The minute, as a number that changes once a minute: the sun's place and path follow it. */
-function useMinute() {
+export function useMinute() {
   const [m, setM] = useState(() => Math.floor(Date.now() / 60_000))
   useEffect(() => {
     const id = window.setInterval(() => setM(Math.floor(Date.now() / 60_000)), 15_000)

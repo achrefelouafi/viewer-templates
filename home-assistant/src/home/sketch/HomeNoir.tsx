@@ -5,8 +5,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { and, float, Fn, If, int, length, Loop, mix, mrt, oneMinus, output, positionWorld, pow, screenSize, screenUV, select, smoothstep, uniform, uniformArray, uv, vec2, vec4 } from 'three/tsl'
-import { LineBasicNodeMaterial, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type NodeMaterial } from 'three/webgpu'
-import { planEdges } from '../../theme'
+import { MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type NodeMaterial } from 'three/webgpu'
 import { type DevelopRoom, insideOutline, roomOf } from './roomInk'
 
 /**
@@ -26,7 +25,6 @@ import { type DevelopRoom, insideOutline, roomOf } from './roomInk'
  * poisons the WebGPU render context (see `glassMaterial` in `@pascal-app/viewer`'s materials).
  */
 
-const EDGE_THRESHOLD_DEG = 35
 const RESCAN_INTERVAL_S = 0.5
 const NO_RAYCAST = () => {}
 
@@ -358,8 +356,6 @@ type Palette = {
   ground: string
   /** The ground's light in the middle of the screen, behind the plan. */
   glow: string
-  edge: string
-  wallEdgeOpacity: number
   /** The picked room's glowing outline: the cyan of Pascal's hover outline on furniture. */
   room: string
   /** The top of a wall cut open while a room is picked: one flat tone, like a section's poché (minimal's `section`). */
@@ -378,8 +374,6 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
     bg: '#08090a',
     ground: '#0c0d0f',
     glow: '#3a3e44',
-    edge: '#f1f3f6',
-    wallEdgeOpacity: 0.6,
     room: '#00aaff',
     section: '#5b5f66',
     fade: 0.9,
@@ -388,8 +382,6 @@ const PALETTES: Record<'noir' | 'paper', Palette> = {
     bg: '#f2f1ec',
     ground: '#eae8e2',
     glow: '#ffffff',
-    edge: '#2b2d31',
-    wallEdgeOpacity: 0.6,
     room: '#00aaff',
     section: '#a9abb1',
     fade: 0.4,
@@ -408,9 +400,32 @@ const SKY_LIGHT: Record<SkyCover, { key: number; ambient: number; color: string 
   overcast: { key: 0.35, ambient: 1.3, color: '#e4eaf4' },
 }
 
-/** Pascal's scene theme for the tour: the Noir editor's background, ground and light rig, lit for the sky. */
-function tourAppearance(dark: boolean, sky: SkyCover) {
+/** Where the key light comes from: the real sun (true azimuth and elevation, degrees) on the plan. */
+export type SunPlace = { azimuth: number; elevation: number; northRotation: number }
+
+/** The key's distance from the home, as the fixed rig had it ([-9, 16, 8]). */
+const KEY_DISTANCE = 20
+/** The lowest the key goes: a sun on the horizon would rake shadows across the whole site. */
+const KEY_MIN_ELEVATION = 12
+
+/** The key light's place and look: from the sun by day; by night from the moon, opposite it,
+    fainter and cooler. Without a sun, the fixed rig's place. */
+function keyFrom(sun: SunPlace | null): { position: [number, number, number]; key: number; tint: string | null } {
+  if (!sun) return { position: [-9, 16, 8], key: 1, tint: null }
+  const night = sun.elevation < 0
+  const heading = night ? sun.azimuth + 180 : sun.azimuth
+  const elevation = night ? Math.min(60, Math.max(25, -sun.elevation)) : Math.max(KEY_MIN_ELEVATION, sun.elevation)
+  const a = (heading * Math.PI) / 180 + sun.northRotation
+  const e = (elevation * Math.PI) / 180
+  const flat = KEY_DISTANCE * Math.cos(e)
+  return { position: [Math.sin(a) * flat, KEY_DISTANCE * Math.sin(e), -Math.cos(a) * flat], key: night ? 0.6 : 1, tint: night ? '#cfd9ff' : null }
+}
+
+/** Pascal's scene theme for the tour: the Noir editor's background, ground and light rig, lit for
+    the sky and from where the sun really is. */
+function tourAppearance(dark: boolean, sky: SkyCover, sun: SunPlace | null) {
   const light = SKY_LIGHT[sky]
+  const key = keyFrom(sun)
   const base = getSceneTheme(dark ? 'night' : 'paper')
   const palette = PALETTES[dark ? 'noir' : 'paper']
   return {
@@ -424,10 +439,11 @@ function tourAppearance(dark: boolean, sky: SkyCover) {
     ambient: { color: '#ffffff', intensity: (dark ? 1.15 : 2) * light.ambient },
     hemi: undefined,
     lights: [
-      { position: [-9, 16, 8] as [number, number, number], color: light.color, intensity: (dark ? 2.2 : 2.4) * light.key, castShadow: true },
+      { position: key.position, color: key.tint ?? light.color, intensity: (dark ? 2.2 : 2.4) * light.key * key.key, castShadow: true },
     ],
     toneMappingExposure: 1,
-    postprocessing: { ambientOcclusion: true, colorGrading: false },
+    // Pascal's post-processing as its template has it: ambient occlusion and its colour grade
+    postprocessing: { ambientOcclusion: true, colorGrading: true },
   }
 }
 
@@ -440,214 +456,12 @@ type NodeLike = {
   parentId?: string | null
 }
 
-/**
- * The outline of a mesh as the eye reads it: creases sharper than `thresholdDeg` and open borders,
- * without the lines between triangles of one flat surface. Like `EdgesGeometry`, but a seam where
- * flat triangles meet without sharing vertices (a wall cut around a window, a panel split into
- * strips) is dropped too: the far side of such an edge is checked for another triangle in the same
- * plane, and when it is covered all along, the surface simply continues there.
- */
-function flatEdges(geometry: THREE.BufferGeometry, thresholdDeg: number): THREE.BufferGeometry {
-  const result = new THREE.BufferGeometry()
-  result.setAttribute('position', new THREE.Float32BufferAttribute(edgeLines(geometry, thresholdDeg), 3))
-  return result
-}
-
-function positionVersion(geometry: THREE.BufferGeometry): number {
-  const position = geometry.getAttribute('position')
-  return 'isInterleavedBufferAttribute' in position ? position.data.version : position.version
-}
-
-function hasEdgeLines(geometry: THREE.BufferGeometry, thresholdDeg: number): boolean {
-  const cached = EDGE_CACHE.get(geometry)
-  return !!cached && cached.version === positionVersion(geometry) && cached.threshold === thresholdDeg
-}
-
-/** The edge segments, worked out once per geometry: baked batches and instanced items share theirs. */
-function edgeLines(geometry: THREE.BufferGeometry, thresholdDeg: number): Float32Array {
-  if (hasEdgeLines(geometry, thresholdDeg)) return EDGE_CACHE.get(geometry)!.lines
-  const lines = computeFlatEdges(geometry, thresholdDeg)
-  EDGE_CACHE.set(geometry, { version: positionVersion(geometry), threshold: thresholdDeg, lines })
-  return lines
-}
-
-const EDGE_CACHE = new WeakMap<THREE.BufferGeometry, { version: number; threshold: number; lines: Float32Array }>()
-const _v0 = new THREE.Vector3()
-const _v1 = new THREE.Vector3()
-const _v2 = new THREE.Vector3()
-const _along = new THREE.Vector3()
-const _out = new THREE.Vector3()
-const _centroid = new THREE.Vector3()
-const _toCentroid = new THREE.Vector3()
-
-function computeFlatEdges(geometry: THREE.BufferGeometry, thresholdDeg: number): Float32Array {
-  const position = geometry.getAttribute('position')
-  const index = geometry.getIndex()
-  const triangleCount = Math.floor((index ? index.count : position.count) / 3)
-  const vertex = (i: number) => (index ? index.getX(i) : i)
-  const precision = 1e4
-  const weld = new Map<string, number>()
-  const points: THREE.Vector3[] = []
-  const welded = (i: number) => {
-    const x = position.getX(i)
-    const y = position.getY(i)
-    const z = position.getZ(i)
-    const key = `${Math.round(x * precision)},${Math.round(y * precision)},${Math.round(z * precision)}`
-    let id = weld.get(key)
-    if (id === undefined) {
-      id = points.length
-      points.push(new THREE.Vector3(x, y, z))
-      weld.set(key, id)
-    }
-    return id
-  }
-
-  type Tri = { v: [number, number, number]; normal: THREE.Vector3; plane: string }
-  const triangles: Tri[] = []
-  const planes = new Map<string, number[]>()
-  const ab = new THREE.Vector3()
-  const ac = new THREE.Vector3()
-  for (let t = 0; t < triangleCount; t++) {
-    const v: [number, number, number] = [welded(vertex(t * 3)), welded(vertex(t * 3 + 1)), welded(vertex(t * 3 + 2))]
-    if (v[0] === v[1] || v[1] === v[2] || v[0] === v[2]) continue
-    ab.subVectors(points[v[1]]!, points[v[0]]!)
-    ac.subVectors(points[v[2]]!, points[v[0]]!)
-    const normal = new THREE.Vector3().crossVectors(ab, ac)
-    if (normal.lengthSq() < 1e-14) continue
-    normal.normalize()
-    const d = normal.dot(points[v[0]]!)
-    const plane = `${Math.round(normal.x * 50)},${Math.round(normal.y * 50)},${Math.round(normal.z * 50)},${Math.round(d * 100)}`
-    const id = triangles.length
-    triangles.push({ v, normal, plane })
-    const group = planes.get(plane)
-    if (group) group.push(id)
-    else planes.set(plane, [id])
-  }
-
-  // Each edge with the triangles on it.
-  const edges = new Map<string, { a: number; b: number; faces: number[] }>()
-  for (let t = 0; t < triangles.length; t++) {
-    const { v } = triangles[t]!
-    for (let k = 0; k < 3; k++) {
-      const a = v[k]!
-      const b = v[(k + 1) % 3]!
-      const key = a < b ? `${a}_${b}` : `${b}_${a}`
-      const edge = edges.get(key)
-      if (edge) edge.faces.push(t)
-      else edges.set(key, { a, b, faces: [t] })
-    }
-  }
-
-  // Each triangle's bounds, padded past its barycentric tolerance. `inTriangle` tests the point's
-  // projection onto the triangle's plane, so the same projection is checked against the bounds:
-  // most of a big flat group is ruled out without the full test, and the answer never changes.
-  const bounds = new Float64Array(triangles.length * 6)
-  for (let t = 0; t < triangles.length; t++) {
-    const [ia, ib, ic] = triangles[t]!.v
-    const a = points[ia]!
-    const b = points[ib]!
-    const c = points[ic]!
-    const minX = Math.min(a.x, b.x, c.x)
-    const minY = Math.min(a.y, b.y, c.y)
-    const minZ = Math.min(a.z, b.z, c.z)
-    const maxX = Math.max(a.x, b.x, c.x)
-    const maxY = Math.max(a.y, b.y, c.y)
-    const maxZ = Math.max(a.z, b.z, c.z)
-    const pad = 1e-2 * (maxX - minX + maxY - minY + maxZ - minZ) + 1e-6
-    bounds.set([minX - pad, minY - pad, minZ - pad, maxX + pad, maxY + pad, maxZ + pad], t * 6)
-  }
-  const nearTriangle = (p: THREE.Vector3, t: number) => {
-    const tri = triangles[t]!
-    const a = points[tri.v[0]]!
-    const n = tri.normal
-    const off = n.x * (p.x - a.x) + n.y * (p.y - a.y) + n.z * (p.z - a.z)
-    const x = p.x - n.x * off
-    const y = p.y - n.y * off
-    const z = p.z - n.z * off
-    const o = t * 6
-    return x >= bounds[o]! && y >= bounds[o + 1]! && z >= bounds[o + 2]! &&
-      x <= bounds[o + 3]! && y <= bounds[o + 4]! && z <= bounds[o + 5]!
-  }
-
-  const inTriangle = (p: THREE.Vector3, tri: Tri) => {
-    const a = points[tri.v[0]]!
-    const b = points[tri.v[1]]!
-    const c = points[tri.v[2]]!
-    const v0 = _v0.subVectors(c, a)
-    const v1 = _v1.subVectors(b, a)
-    const v2 = _v2.subVectors(p, a)
-    const d00 = v0.dot(v0)
-    const d01 = v0.dot(v1)
-    const d02 = v0.dot(v2)
-    const d11 = v1.dot(v1)
-    const d12 = v1.dot(v2)
-    const denominator = d00 * d11 - d01 * d01
-    if (Math.abs(denominator) < 1e-18) return false
-    const u = (d11 * d02 - d01 * d12) / denominator
-    const w = (d00 * d12 - d01 * d02) / denominator
-    const tolerance = -1e-4
-    return u >= tolerance && w >= tolerance && u + w <= 1 - tolerance
-  }
-
-  /** True when the surface carries on flat past this border edge of `face`. */
-  const continuesFlat = (a: THREE.Vector3, b: THREE.Vector3, face: number) => {
-    const tri = triangles[face]!
-    const group = planes.get(tri.plane)
-    if (!group || group.length < 2 || group.length > 4096) return false
-    const along = _along.subVectors(b, a)
-    const length = along.length()
-    if (length < 1e-6) return false
-    const out = _out.crossVectors(tri.normal, along).normalize()
-    // Point away from the face's own interior.
-    const centroid = _centroid.copy(points[tri.v[0]]!).add(points[tri.v[1]]!).add(points[tri.v[2]]!).divideScalar(3)
-    if (out.dot(_toCentroid.subVectors(centroid, a)) > 0) out.negate()
-    const step = Math.min(0.002, length * 0.05)
-    const sample = _sample
-    for (const f of SAMPLE_AT) {
-      sample.copy(a).addScaledVector(along, f).addScaledVector(out, step)
-      let covered = false
-      for (const other of group) {
-        if (other !== face && nearTriangle(sample, other) && inTriangle(sample, triangles[other]!)) {
-          covered = true
-          break
-        }
-      }
-      if (!covered) return false
-    }
-    return true
-  }
-
-  const crease = Math.cos(THREE.MathUtils.degToRad(thresholdDeg))
-  const lines: number[] = []
-  for (const { a, b, faces } of edges.values()) {
-    let draw: boolean
-    if (faces.length === 1) {
-      draw = !continuesFlat(points[a]!, points[b]!, faces[0]!)
-    } else {
-      draw = false
-      const first = triangles[faces[0]!]!.normal
-      for (let i = 1; i < faces.length && !draw; i++) {
-        if (first.dot(triangles[faces[i]!]!.normal) <= crease) draw = true
-      }
-    }
-    if (!draw) continue
-    const pa = points[a]!
-    const pb = points[b]!
-    lines.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z)
-  }
-  return new Float32Array(lines)
-}
-
-const SAMPLE_AT = [0.1, 0.3, 0.5, 0.7, 0.9]
-const _sample = new THREE.Vector3()
-
 type MeshStash = {
   material: THREE.Material | THREE.Material[]
   castShadow: boolean
   receiveShadow: boolean
   role: NoirRole
   geometryUuid: string
-  edge: THREE.LineSegments | null
   /** The wireframe's surface pinned on it (`pinMaterial`), if any. */
   surface?: THREE.Material
   /** Its own plain three.js material(s), while it wears their node twins for the room fade (`fadeMaterials`). */
@@ -938,7 +752,6 @@ function createKit(palette: Palette) {
   backdrop.colorNode = screenGlow
   // what lies outside a picked room fades into that same gradient
   const fade = createFade(screenGlow, palette.fade)
-  const wallEdge = new LineBasicNodeMaterial({ color: palette.edge, transparent: true, opacity: palette.wallEdgeOpacity, depthWrite: false })
   // Draws nothing: the mesh stays in the scene (and visible), so what Pascal parents under it still draws.
   const none = new MeshStandardNodeMaterial({ visible: false })
   // The picked room's outline on its floor, glowing as Pascal's hover outline does on furniture: a
@@ -963,28 +776,20 @@ function createKit(palette: Palette) {
   halo.opacityNode = pow(oneMinus(uv().y), CURTAIN_FALLOFF).mul(CURTAIN_STRENGTH)
   // Lines and the outline write nothing to the scene pass's normals and diffuse colour (as Pascal's
   // own dust and light glows do), so the screen-space ink doesn't draw around them.
-  for (const material of [wallEdge, outline, halo]) material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
-  for (const material of [ground, backdrop, wallEdge, none, outline, halo, section]) material.userData.__tourNoir = true
-  // the edge lines are a setting (`planEdges`), off unless the visitor turns them on
-  wallEdge.visible = false
+  for (const material of [outline, halo]) material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
+  for (const material of [ground, backdrop, none, outline, halo, section]) material.userData.__tourNoir = true
   return {
-    ground, backdrop, wallEdge, none, outline, halo, section, cutY, fade,
-    /** Whether the wireframe draws its edge lines. */
-    edges(on: boolean) {
-      wallEdge.visible = on
-    },
+    ground, backdrop, none, outline, halo, section, cutY, fade,
     paint(next: Palette) {
       ground.color.set(next.ground)
       groundEdge.value.set(next.ground)
       groundGlow.value.set(next.glow)
-      wallEdge.color.set(next.edge)
-      wallEdge.opacity = next.wallEdgeOpacity
       roomColor.value.set(next.room)
       sectionColor.value.set(next.section)
       fade.strength.value = next.fade
     },
     dispose() {
-      for (const material of [ground, backdrop, wallEdge, none, outline, halo, section]) material.dispose()
+      for (const material of [ground, backdrop, none, outline, halo, section]) material.dispose()
     },
   }
 }
@@ -1201,8 +1006,10 @@ function useScreenBackdrop(material: THREE.Material) {
   })
 }
 
-export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
+export function HomeNoir({ source, keep, hide, room = null, sky = 'fair', sun = null }: {
   source: ViewerSource
+  /** Where the sun is (Home Assistant's `sun.sun`): the key light and its shadows come from there. */
+  sun?: SunPlace | null
   /** The sky from the Home Assistant weather: it sets the light (fair with no weather entity). */
   sky?: SkyCover
   keep: ReadonlySet<string>
@@ -1230,7 +1037,7 @@ export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
 
   // The Noir theme and Pascal's ink edges; the viewer's own look comes back on unmount. Set on the
   // store directly, so nothing is written to the visitor's saved preferences.
-  const appearance = useMemo(() => tourAppearance(dark, sky), [dark, sky])
+  const appearance = useMemo(() => tourAppearance(dark, sky, sun), [dark, sky, sun])
   useLayoutEffect(() => {
     const before = useViewer.getState()
     const saved = { edges: before.edges, shadows: before.shadows, textures: before.textures }
@@ -1256,37 +1063,10 @@ export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
     }
   }, [appearance])
 
-  // the edge lines, as the settings panel says
-  useEffect(() => {
-    const sync = () => {
-      kit.edges(planEdges())
-      invalidate()
-    }
-    sync()
-    addEventListener('pascal-theme', sync)
-    return () => removeEventListener('pascal-theme', sync)
-  }, [kit, invalidate])
-
   useEffect(() => {
     kit.paint(palette)
     invalidate()
   }, [kit, palette, invalidate])
-
-  /** A wall's edge lines (the only edges the wireframe draws). */
-  const addEdges = (mesh: THREE.Mesh, role: NoirRole): THREE.LineSegments | null => {
-    if (role !== 'wall') return null
-    const edges = flatEdges(mesh.geometry, EDGE_THRESHOLD_DEG)
-    if (!edges.getAttribute('position')?.count) {
-      edges.dispose()
-      return null
-    }
-    const line = new THREE.LineSegments(edges, kit.wallEdge)
-    line.raycast = NO_RAYCAST
-    line.userData = { __tourNoir: true }
-    line.layers.mask = mesh.layers.mask
-    mesh.add(line)
-    return line
-  }
 
   /**
    * The room cut: while a room is picked, every wall of its storey (and what is set in them) is
@@ -1365,7 +1145,7 @@ export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
     const { meshes, hidden } = stash.current
     if (roots.length === 1 && roots[0] === scene) {
       // Meshes Pascal threw away (a moving door is rebuilt every frame) are let go. One it only took
-      // out for a moment keeps its surface (pinned) and edges, and is simply not tracked again.
+      // out for a moment keeps its surface (pinned), and is simply not tracked again.
       for (const mesh of [...meshes.keys()]) if (!mesh.parent) meshes.delete(mesh)
     }
     let changed = false
@@ -1389,7 +1169,6 @@ export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
             receiveShadow: ground.receiveShadow,
             role: 'ground',
             geometryUuid: ground.geometry.uuid,
-            edge: null,
           }
           meshes.set(ground, saved)
           pinMaterial(ground, kit.ground, saved)
@@ -1402,10 +1181,6 @@ export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
       const known = meshes.get(mesh)
       if (known) {
         if (mesh.geometry?.uuid !== known.geometryUuid) {
-          // Rebuilt geometry: its edges are drawn again.
-          known.edge?.removeFromParent()
-          known.edge?.geometry.dispose()
-          known.edge = addEdges(mesh, known.role)
           known.geometryUuid = mesh.geometry.uuid
           changed = true
         }
@@ -1434,7 +1209,6 @@ export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
         receiveShadow: mesh.receiveShadow,
         role,
         geometryUuid: mesh.geometry.uuid,
-        edge: addEdges(mesh, role),
         kind: kind ?? ownerKind(mesh, owners),
         levelId: 'levelId' in classified ? classified.levelId : null,
         onWall: hostedBy(mesh, owners, CUT_KINDS),
@@ -1483,8 +1257,6 @@ export function HomeNoir({ source, keep, hide, room = null, sky = 'fair' }: {
     uncut(mesh)
     // its own plain material back, where the fade's twin is still on
     if (saved.fadeFrom && mesh.material === saved.worn) mesh.material = saved.fadeFrom
-    saved.edge?.removeFromParent()
-    saved.edge?.geometry.dispose()
     if (saved.surface) unpinMaterial(mesh, saved)
     mesh.castShadow = saved.castShadow
     mesh.receiveShadow = saved.receiveShadow
